@@ -1,6 +1,8 @@
 import { test, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import worker from '../cloudflare/enquiries-worker.js';
+import worker, { greetingName, ELEOS_CASE_STUDY_URL } from '../cloudflare/enquiries-worker.js';
+const ackOf = s => s.sent.find(m => m.bcc);
+const noteOf = s => s.sent.find(m => !m.bcc && m.to[0] === 'hello@offthewall.studio');
 import { validateEnquiry, suggestEmail } from '../src/lib/enquiry.js';
 afterEach(() => mock.restoreAll());
 const origin = 'https://offthewall.studio';
@@ -56,12 +58,13 @@ test('successful receipt persists data and sends an escaped notification with re
   const s = setup(); const data = { ...valid(), projectInfo: '<img src=x onerror=alert(1)>' };
   const res = await s.submit(data); assert.equal(res.status, 201); await s.drain();
   assert.equal(s.records.size, 1); assert.equal(s.sent.length, 2);
-  assert.equal(s.sent[0].from, 'Studio Off The Wall <forms@notify.offthewall.studio>');
-  assert.deepEqual(s.sent[0].to, ['hello@offthewall.studio']); assert.equal(s.sent[0].reply_to, data.email);
-  assert(!s.sent[0].html.includes('<img')); assert(s.sent[0].html.includes('&lt;img'));
+  const note = noteOf(s), ack = ackOf(s);
+  assert.equal(note.from, 'Studio Off The Wall <forms@notify.offthewall.studio>');
+  assert.deepEqual(note.to, ['hello@offthewall.studio']); assert.equal(note.reply_to, data.email);
+  assert(!note.html.includes('<img')); assert(note.html.includes('&lt;img'));
   assert.equal(JSON.parse([...s.records.values()][0].text).notification.status, 'sent');
-  assert.deepEqual(s.sent[1].to, [data.email]); assert.equal(s.sent[1].reply_to, 'hello@offthewall.studio');
-  assert(!s.sent[1].html.includes('img') && !s.sent[1].text.includes('img'), 'acknowledgement must not echo project details');
+  assert.deepEqual(ack.to, [data.email]); assert.equal(ack.reply_to, 'hello@offthewall.studio');
+  assert(!ack.html.includes('img') && !ack.text.includes('img'), 'acknowledgement must not echo project details');
   assert.equal(JSON.parse([...s.records.values()][0].text).acknowledgement.status, 'sent');
   assert.equal([...s.records.values()][0].customMetadata.notification, 'sent');
 });
@@ -70,20 +73,24 @@ test('retries do not create duplicate enquiries or notifications', async () => {
   const responses = await Promise.all([s.submit(data), s.submit(data)]); await s.drain();
   assert.deepEqual(responses.map(r => r.status).sort(), [200, 201]);
   assert.equal(s.records.size, 1); assert.equal(s.sent.length, 2);
-  await s.submit(data); await s.drain(); assert.equal(s.sent.length, 2);
+  await s.submit(data); await s.drain(); await worker.scheduled({}, s.env);
+  assert.equal(s.sent.length, 2);
+  assert.equal(s.sent.filter(m => m.bcc).length, 1, 'one acknowledgement per submission');
 });
-test('email failure leaves an acknowledged, durable receipt and retry state', async () => {
+test('email failure leaves an acknowledged, durable receipt; the notification retries and flags the failed acknowledgement', async () => {
   const s = setup({ failMail: true }); const data = valid();
   assert.equal((await s.submit(data)).status, 201); await s.drain();
   const record = JSON.parse([...s.records.values()][0].text);
+  assert.equal(record.acknowledgement.status, 'failed');
   assert.equal(record.notification.status, 'pending'); assert.equal(record.notification.attempts, 1);
-  record.notification.nextAttemptAt = 0; record.acknowledgement.nextAttemptAt = 0;
+  record.notification.nextAttemptAt = 0;
   s.records.get(`submissions/${data.submissionId}.json`).text = JSON.stringify(record);
   mock.method(globalThis, 'fetch', async (url, options) => { s.sent.push(JSON.parse(options.body)); return Response.json({ id: 'retried' }); });
   await worker.scheduled({}, s.env);
-  assert.equal(s.sent.length, 2);
+  assert.equal(s.sent.length, 1, 'only the notification; the failed acknowledgement is not retried');
+  assert.match(s.sent[0].text, /^ACKNOWLEDGEMENT NOT SENT to test@example.com/);
   const retried = JSON.parse([...s.records.values()][0].text);
-  assert.equal(retried.notification.status, 'sent'); assert.equal(retried.acknowledgement.status, 'sent');
+  assert.equal(retried.notification.status, 'sent'); assert.equal(retried.acknowledgement.status, 'failed');
 });
 test('missing email configuration preserves pending records', async () => {
   const s = setup({ mail: false }); assert.equal((await s.submit(valid())).status, 201); await s.drain();
@@ -157,29 +164,92 @@ test('records made before acknowledgements existed are never acknowledged', asyn
   assert.equal(s.sent.length, 0);
 });
 
-test('acknowledgement greets by first name, links Eleos and is scheduled 3 minutes after receipt', async () => {
+test('acknowledgement: one send to the client, Bcc the studio, correct headers and first name', async () => {
   const s = setup(); const data = { ...valid(), name: 'Priya Sharma Rao' };
   await s.submit(data); await s.drain();
-  const ack = s.sent.find(m => m.to[0] === data.email);
-  const record = JSON.parse([...s.records.values()][0].text);
-  assert.match(ack.text, /^Hi Priya,/); assert.match(ack.html, /^<p>Hi Priya,<\/p>/);
-  assert(ack.html.includes('<a href="https://www.eleos.la">www.eleos.la</a>')); assert(ack.text.includes('www.eleos.la'));
+  const ack = ackOf(s);
+  assert.equal(ack.from, '"Studio Off The Wall" <hello@offthewall.studio>');
+  assert.deepEqual(ack.to, [data.email]);
+  assert.deepEqual(ack.bcc, ['hello@offthewall.studio']);
+  assert.equal(ack.reply_to, 'hello@offthewall.studio');
+  assert.equal(ack.subject, 'Thanks, Priya. Here’s what happens next');
+  assert.equal(ack.headers['Message-ID'], `<enquiry-${data.submissionId}@offthewall.studio>`);
+  assert.equal(ack.scheduled_at, undefined, 'sent right away');
+  assert.match(ack.text, /^Hi Priya,\n\nThank you so much for reaching out/);
   assert(!ack.text.includes('Sharma'));
-  assert.equal(Date.parse(ack.scheduled_at) - Date.parse(record.createdAt), 3 * 60 * 1000);
-  assert.equal(s.sent.find(m => m.to[0] === 'hello@offthewall.studio').scheduled_at, undefined);
+  assert(ack.html.includes(`<a href="${ELEOS_CASE_STUDY_URL}">www.eleos.la</a>`));
+  assert(!/<img|<style|style=/i.test(ack.html), 'plain personal-style HTML: no images, styles or tracking pixels');
 });
 
-test('a late acknowledgement retry sends immediately instead of scheduling in the past', async () => {
-  const s = setup({ failMail: true }); const data = valid();
+test('acknowledgement plain-text and HTML versions say the same thing', async () => {
+  const s = setup(); await s.submit({ ...valid(), name: 'Jane Smith' }); await s.drain();
+  const ack = ackOf(s);
+  const decode = t => t.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+  const fromHtml = decode(ack.html
+    .replace(/<br>/g, '\n')
+    .replace(/<ol>/g, '').replace(/<\/ol>/g, '')
+    .replace(/<li>/g, () => '\u0000').replace(/<\/li>/g, '\n')
+    .replace(/<\/p>\n?/g, '\n\n').replace(/<[^>]+>/g, ''));
+  let n = 0;
+  const numbered = fromHtml.replace(/\u0000/g, () => `${++n}. `).replace(/\n{3,}/g, '\n\n').trim();
+  const words = t => t.replace(/\s+/g, ' ').trim();
+  assert.equal(words(numbered), words(ack.text));
+});
+
+test('first name falls back to "there" when missing or odd', () => {
+  assert.equal(greetingName('Jane Smith'), 'Jane');
+  assert.equal(greetingName('jane smith'), 'Jane');
+  assert.equal(greetingName('Jean-Luc Picard'), 'Jean-Luc');
+  for (const odd of ['', '   ', 'J. Smith', '12345', '@@@', 'x'.repeat(40)]) assert.equal(greetingName(odd), 'there', JSON.stringify(odd));
+});
+
+test('fallback greeting reads naturally in the subject', async () => {
+  const s = setup(); await s.submit({ ...valid(), name: 'J. Smith' }); await s.drain();
+  const ack = ackOf(s);
+  assert.match(ack.text, /^Hi there,/);
+  assert.equal(ack.subject, 'Thanks for reaching out. Here’s what happens next');
+});
+
+test('the acknowledgement goes first and the notification reports it with its Message-ID', async () => {
+  const s = setup(); const data = valid();
   await s.submit(data); await s.drain();
-  const key = `submissions/${data.submissionId}.json`;
-  const record = JSON.parse(s.records.get(key).text);
-  record.createdAt = new Date(Date.now() - 10 * 60 * 1000).toISOString();
-  record.notification.nextAttemptAt = 0; record.acknowledgement.nextAttemptAt = 0;
-  s.records.get(key).text = JSON.stringify(record);
-  mock.method(globalThis, 'fetch', async (url, options) => { s.sent.push(JSON.parse(options.body)); return Response.json({ id: 'retried' }); });
-  await worker.scheduled({}, s.env);
-  assert.equal(s.sent.find(m => m.to[0] === data.email).scheduled_at, undefined);
+  assert(s.sent[0].bcc, 'acknowledgement is sent before the notification');
+  const note = noteOf(s);
+  assert.match(note.text, /^Acknowledgement sent to test@example\.com at \d{1,2} \w{3} \d{4}, \d{1,2}:\d{2} (am|pm) IST\. Reply to the acknowledgement copy in your inbox, not to this notification\./);
+  assert(note.text.includes(`Acknowledgement Message-ID: <enquiry-${data.submissionId}@offthewall.studio>`));
+  assert(!note.subject.startsWith('[Reply manually]'));
+});
+
+test('a failed acknowledgement never fails the submission and is flagged in the notification', async () => {
+  const s = setup();
+  mock.method(globalThis, 'fetch', async (url, options) => {
+    const body = JSON.parse(options.body);
+    if (body.bcc) return Response.json({ message: 'domain not verified' }, { status: 403 });
+    s.sent.push(body); return Response.json({ id: 'note' });
+  });
+  const res = await s.submit(valid());
+  assert.equal(res.status, 201); assert.equal((await res.json()).ok, true);
+  await s.drain();
+  const note = noteOf(s);
+  assert.equal(note.subject, '[Reply manually] New project enquiry from Test Person');
+  assert.match(note.text, /^ACKNOWLEDGEMENT NOT SENT to test@example\.com \(failed at .+ IST\)\. Please reply to them manually\./);
+  assert(note.html.startsWith('<p><strong>ACKNOWLEDGEMENT NOT SENT'));
+  const record = JSON.parse([...s.records.values()][0].text);
+  assert.equal(record.acknowledgement.status, 'failed'); assert.equal(record.notification.status, 'sent');
+  assert.equal([...s.records.values()][0].customMetadata.notification, 'sent');
+});
+
+test('a brief acknowledgement hiccup is retried once, with the same idempotency key', async () => {
+  const s = setup(); const keys = []; let calls = 0;
+  mock.method(globalThis, 'fetch', async (url, options) => {
+    const body = JSON.parse(options.body);
+    if (body.bcc) { keys.push(options.headers['Idempotency-Key']); if (++calls === 1) return Response.json({}, { status: 500 }); }
+    s.sent.push(body); return Response.json({ id: 'ok' });
+  });
+  const data = valid(); await s.submit(data); await s.drain();
+  assert.deepEqual(keys, [`enquiry-acknowledgement/${data.submissionId}`, `enquiry-acknowledgement/${data.submissionId}`]);
+  assert.equal(JSON.parse([...s.records.values()][0].text).acknowledgement.status, 'sent');
+  assert.match(noteOf(s).text, /^Acknowledgement sent to/);
 });
 
 test('budget accepts the current ranges and pre-change options, nothing else', () => {
@@ -250,7 +320,7 @@ test('notification lists every field with a clear label, in form order', async (
   assert(!note.text.includes('Enquiring for'));
   assert(note.text.includes('Referred by: Sam Lee'));
   assert(!note.text.includes('older form'));
-  assert(note.text.startsWith('Full name: ')); assert(!note.text.includes('Reference')); assert(!note.html.includes('Received'));
+  assert.match(note.text, /^Acknowledgement sent to [^\n]+\n\nTime zone: [^\n]+\n\nFull name: /); assert(!note.text.includes('Reference')); assert(!note.html.includes('Received'));
   const plain = setup();
   await plain.submit(valid()); await plain.drain();
   const plainNote = plain.sent.find(m => m.to[0] === 'hello@offthewall.studio');
@@ -260,4 +330,131 @@ test('notification lists every field with a clear label, in form order', async (
 test('an enquiring_for answer from a page that still shows the question is accepted and ignored', () => {
   const r = validateEnquiry({ ...valid(), enquiring_for: 'My own business' });
   assert.equal(r.valid, true); assert.equal('enquiring_for' in r.data, false);
+});
+
+// Notion: a fake API that records what the Worker sends.
+function withNotion(s, { failWith, throws, existing } = {}) {
+  s.env.NOTION_TOKEN = 'notion-secret'; s.env.NOTION_DATA_SOURCE_ID = 'ds-123';
+  const notion = { pages: [], queries: 0 };
+  mock.method(globalThis, 'fetch', async (url, options) => {
+    url = String(url);
+    if (url === 'https://api.resend.com/emails') { s.sent.push(JSON.parse(options.body)); return Response.json({ id: 'email-id' }); }
+    assert.equal(options.headers.Authorization, 'Bearer notion-secret');
+    if (throws) throw new TypeError('network down');
+    if (failWith) return Response.json({ message: 'nope' }, { status: failWith });
+    if (url.endsWith('/data_sources/ds-123/query')) { notion.queries++; return Response.json({ results: existing ? [{ id: 'existing-page' }] : [] }); }
+    if (url.endsWith('/pages')) { notion.pages.push(JSON.parse(options.body)); return Response.json({ id: 'page-1' }); }
+    throw new Error('unexpected ' + url);
+  });
+  return notion;
+}
+const recordOf = s => JSON.parse([...s.records.values()][0].text);
+
+test('each new enquiry becomes a Notion lead mapped to the database options', async () => {
+  const s = setup(); const notion = withNotion(s);
+  const data = { ...valid(), name: 'Jane Smith', company: 'Acme', website: '@acme', prompting_now: 'New funding', services: ['Brand strategy & messaging', 'Brand/visual identity'], budget: '$6000 to $10000', launch_timeline: '3–6 months', heard_about: 'Referral', referrer: 'Sam Lee' };
+  assert.equal((await s.submit(data)).status, 201); await s.drain();
+  assert.equal(notion.pages.length, 1);
+  const { parent, properties: p } = notion.pages[0];
+  assert.deepEqual(parent, { type: 'data_source_id', data_source_id: 'ds-123' });
+  assert.equal(p.Lead.title[0].text.content, 'Acme');
+  assert.equal(p.Contact.rich_text[0].text.content, 'Jane Smith');
+  assert.equal(p.Email.email, data.email);
+  assert.equal(p.Website.rich_text[0].text.content, '@acme');
+  assert.deepEqual(p.Services.multi_select, [{ name: 'Brand strategy' }, { name: 'Brand identity' }]);
+  assert.equal(p.Budget.select.name, '$6000-$10000');
+  assert.equal(p['Launch timeline'].select.name, '3–6 months');
+  assert.equal(p.Source.select.name, 'Referral');
+  assert.equal(p['Referred by'].rich_text[0].text.content, 'Sam Lee');
+  assert.equal(p.Stage.status.name, 'New enquiry');
+  assert.equal(p['Enquiry ref'].rich_text[0].text.content, data.submissionId);
+  assert.equal(recordOf(s).notion.status, 'sent'); assert.equal(recordOf(s).notion.pageId, 'page-1');
+  assert.equal([...s.records.values()][0].customMetadata.notification, 'sent');
+});
+
+test('an enquiry with no "how did you hear" answer is sourced as Website form', async () => {
+  const s = setup(); const notion = withNotion(s);
+  await s.submit(valid()); await s.drain();
+  assert.equal(notion.pages[0].properties.Source.select.name, 'Website form');
+});
+
+for (const [label, options] of [['an error response', { failWith: 500 }], ['a network failure', { throws: true }], ['a rejected token', { failWith: 401 }]]) {
+  test(`Notion ${label} never fails the submission or the emails`, async () => {
+    const s = setup(); withNotion(s, options);
+    const res = await s.submit(valid());
+    assert.equal(res.status, 201); assert.equal((await res.json()).ok, true);
+    await s.drain();
+    assert.equal(s.sent.length, 2, 'both emails still go out');
+    const record = recordOf(s);
+    assert.equal(record.notification.status, 'sent'); assert.equal(record.acknowledgement.status, 'sent');
+    assert.equal(record.notion.status, 'pending'); assert.equal(record.notion.attempts, 1);
+  });
+}
+
+test('a Notion retry finds the existing row instead of adding a duplicate', async () => {
+  const s = setup(); const notion = withNotion(s, { existing: true });
+  await s.submit(valid()); await s.drain();
+  assert.equal(notion.pages.length, 0); assert.equal(recordOf(s).notion.pageId, 'existing-page');
+});
+
+test('failed Notion rows retry on the schedule, then give up without blocking the record', async () => {
+  const s = setup(); withNotion(s, { failWith: 503 });
+  const data = valid(); await s.submit(data); await s.drain();
+  const key = `submissions/${data.submissionId}.json`;
+  const record = recordOf(s); record.notion = { status: 'pending', attempts: 29, nextAttemptAt: 0 };
+  s.records.get(key).text = JSON.stringify(record);
+  await worker.scheduled({}, s.env);
+  assert.equal(recordOf(s).notion.status, 'failed');
+  assert.equal(s.records.get(key).customMetadata.notification, 'sent');
+});
+
+test('without Notion configured, enquiries work exactly as before', async () => {
+  const s = setup();
+  assert.equal((await s.submit(valid())).status, 201); await s.drain();
+  assert.equal('notion' in recordOf(s), false);
+  assert.equal([...s.records.values()][0].customMetadata.notification, 'sent');
+});
+
+test('older-form answers map onto Notion and keep anything unmatched in Notes', async () => {
+  const s = setup(); const notion = withNotion(s);
+  await s.submit(legacy()); await s.drain();
+  const p = notion.pages[0].properties;
+  assert.deepEqual(p.Services.multi_select, [{ name: 'Brand identity' }, { name: 'Website design' }]);
+  assert.equal(p.Budget, undefined);
+  assert.match(p.Notes.rich_text[0].text.content, /Launch timing \(older form\): Next spring/);
+  assert.match(p.Notes.rich_text[0].text.content, /Budget: \$10,000\+/);
+});
+
+// Time zone: the form sends the browser's zone; Cloudflare's location-based guess (request.cf.timezone) is the fallback.
+const submitFrom = (s, body, cf) => {
+  const req = s.request(body);
+  if (cf) Object.defineProperty(req, 'cf', { value: cf });
+  return worker.fetch(req, s.env, s.ctx);
+};
+
+test('the browser time zone is used and shown near the top of the notification only', async () => {
+  const s = setup();
+  await submitFrom(s, { ...valid(), timezone: 'America/New_York' }, { timezone: 'Europe/London' }); await s.drain();
+  assert.deepEqual(JSON.parse([...s.records.values()][0].text).timezone, { zone: 'America/New_York', estimated: false });
+  const lines = noteOf(s).text.split('\n\n');
+  assert.match(lines[1], /^Time zone: America\/New_York \(currently \w{3} \d{1,2}:\d{2} (am|pm), \w{3} \d{1,2}:\d{2} (am|pm) IST\)$/);
+  assert(noteOf(s).html.includes('<p>Time zone: America/New_York (currently'));
+  const ack = ackOf(s);
+  assert(!/time zone|New_York|London/i.test(ack.text + ack.html), 'never shown to the visitor');
+});
+
+test('a missing or invalid time zone falls back to Cloudflare’s estimate, marked estimated', async () => {
+  for (const timezone of [undefined, '', 'Not/AZone', '<script>alert(1)</script>', 42]) {
+    const s = setup();
+    await submitFrom(s, { ...valid(), timezone }, { timezone: 'Europe/London' }); await s.drain();
+    assert.deepEqual(JSON.parse([...s.records.values()][0].text).timezone, { zone: 'Europe/London', estimated: true }, JSON.stringify(timezone));
+    assert.match(noteOf(s).text, /\n\nTime zone: Europe\/London \(estimated\) \(currently /);
+  }
+});
+
+test('with no usable time zone at all, the notification says unknown and the submission still succeeds', async () => {
+  const s = setup();
+  const res = await submitFrom(s, { ...valid(), timezone: 'nope' }, { timezone: 'also/not-real' });
+  assert.equal(res.status, 201); await s.drain();
+  assert.match(noteOf(s).text, /\n\nTime zone: unknown \(couldn’t be detected\)\n\n/);
 });

@@ -26,9 +26,23 @@ Configure `RESEND_API_KEY` as a Cloudflare Worker secret on **sotw-enquiries**, 
 
 Email failures retain the enquiry and retry with exponential backoff (up to one hour); a cron runs every five minutes. Concurrent notification attempts use conditional R2 writes to acquire a lease. Requests include the stable `Idempotency-Key: enquiry/<UUID>` header, which Resend deduplicates for 24 hours. Delivery remains at least once beyond that provider window if saving the sent status fails after an accepted send. Existing pending enquiries are processed once configuration is available.
 
-## Client acknowledgement
+## Client acknowledgement (one thread per enquiry)
 
-Each new enquiry also sends the visitor an acknowledgement through Resend, scheduled with `scheduled_at` for 3 minutes after receipt (`ACKNOWLEDGEMENT_DELAY_MS`; a retry after that time sends immediately), from `MAIL_FROM` with Reply-To `hello@offthewall.studio`. Edit its wording in `acknowledgementEmail()` in `cloudflare/enquiries-worker.js`. It repeats only the visitor's first name, never other submitted text, so the form cannot be used to send arbitrary content to third parties. It is tracked as a separate `acknowledgement` job in the record, with the same lease, idempotency (`enquiry-acknowledgement/<UUID>`) and retry behaviour as the studio notification, which is always attempted first. Records created before this feature have no acknowledgement job and are never acknowledged retroactively. Each enquiry uses two Resend emails, within the free plan's 3,000 per month and 100 per day.
+Right after an enquiry is stored, the Worker sends the visitor an acknowledgement through Resend: From `"Studio Off The Wall" <hello@offthewall.studio>`, Reply-To hello@, To the visitor and **Bcc hello@offthewall.studio in the same send**. The studio copy is therefore the same message as the visitor's (Message-ID `<enquiry-{id}@offthewall.studio>`, set as a custom header), so "Reply all" from the studio inbox continues the visitor's thread. Edit the wording in `acknowledgementEmail()` in `cloudflare/enquiries-worker.js`; the Eleos link is `ELEOS_CASE_STUDY_URL`. Plain-text and HTML versions are built from one source. The greeting uses the first word of the name, or "there" when that's missing or odd.
+
+The acknowledgement goes first, then the internal notification, whose first line says when it was sent (or, prominently, that it was **not** sent and to reply manually; the subject then starts with "[Reply manually]"). The notification ends with the acknowledgement's Message-ID. The acknowledgement gets one quick retry with the same Resend idempotency key (`enquiry-acknowledgement/<UUID>`) and is then marked failed rather than retried later, so it can never cross with a manual reply or arrive twice. Records created before this feature have no acknowledgement job and are never acknowledged retroactively.
+
+Sending from hello@offthewall.studio uses the root domain `offthewall.studio`, verified in Resend on 27 November 2026 (DKIM `resend._domainkey.offthewall.studio` and the `send.offthewall.studio` return-path records are in DNS; the Google Workspace SPF and MX records are unchanged).
+
+### Enquirer's time zone
+
+The form fills a hidden `timezone` field on submit with the browser's IANA zone (e.g. `America/New_York`). The Worker stores it on the record as `timezone: { zone, estimated }`. If it's missing or not a real zone, it falls back to Cloudflare's location-based `request.cf.timezone`, marked estimated; with neither, it's recorded as unknown. The internal notification shows it on its second line as "Time zone: <zone> [(estimated)] (currently <their time>, <IST time>)", computed when the notification is sent. It is never shown to the visitor, and it isn't included in the acknowledgement or the Notion row.
+
+## Notion "Leads" sync
+
+Each new enquiry also becomes a row in the Notion "🎯 Leads" database (data source `425438a3-ad96-8102-8822-000b90613fb1`, set as the `NOTION_DATA_SOURCE_ID` plain-text binding). It runs as a third job after both emails, using the same lease and retry schedule, and is entirely separate from the visitor's response: a Notion outage, bad key or schema mismatch can never fail a submission or block an email. Rows are matched on the hidden "Enquiry ref" property, so retries never duplicate a row. After 30 failed attempts (about a day), the job is marked `failed` and stops retrying.
+
+It needs a `NOTION_TOKEN` Worker secret: the Internal Integration Secret of a Notion integration with Read and Insert content, connected to the Leads database. Without that secret, the step stays off and new enquiries get no Notion job (they are not backfilled later). Form answers are mapped onto the database's own options (e.g. "Brand/visual identity" → "Brand identity", "$6000 to $10000" → "$6000-$10000"; an empty "How did you hear" → Source "Website form"). If you rename those Notion options, update `notionServices` and `notionBudgets` in `cloudflare/enquiries-worker.js` too.
 
 ## Deployment and development
 

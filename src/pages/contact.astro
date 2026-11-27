@@ -132,6 +132,7 @@ const fields = [
             <span class="field-error" id="referrer-error" data-error-for="referrer"></span>
           </label>
         </div>
+        <input type="hidden" name="timezone" />
         <label class="honeypot" aria-hidden="true">
           Leave this field empty
           <input name="companyWebsite" tabindex="-1" autocomplete="off" />
@@ -176,6 +177,13 @@ const fields = [
     ? groups[key][0]
     : form.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(`[data-field="${key}"]`);
 
+  // The visitor's time zone, e.g. "Europe/London", so the studio knows when to reply. It is never shown to them.
+  function fillTimezone() {
+    let zone = "";
+    try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch {}
+    (form.elements.namedItem("timezone") as HTMLInputElement).value = zone;
+  }
+
   function collect() {
     const fields = new FormData(form);
     const text = (name: string) => (fields.get(name) as string | null) ?? "";
@@ -188,6 +196,7 @@ const fields = [
       launch_timeline: text("Launch timeline"), heard_about: text("Heard about"),
       // Disabled (hidden) fields are left out of FormData, so this is empty unless Referral is chosen.
       referrer: text("Referrer"),
+      timezone: text("timezone"),
       companyWebsite: text("companyWebsite"),
     };
   }
@@ -328,6 +337,7 @@ const fields = [
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (submitting || sent) return;
+    fillTimezone();
     const payload = collect();
     const result = validateEnquiry(payload);
     showErrors(result.errors);
