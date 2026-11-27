@@ -2,7 +2,7 @@
 import Page from "../layouts/Page.astro";
 import Footer from "../components/Footer.astro";
 import StudioInfo from "../components/StudioInfo.astro";
-import { services, budgets, enquiringFor, launchTimelines, heardAbout, limits, wordLimits } from "../lib/enquiry.js";
+import { services, budgets, launchTimelines, heardAbout, limits, wordLimits } from "../lib/enquiry.js";
 const endpoint = import.meta.env.PUBLIC_ENQUIRY_ENDPOINT || "https://forms.offthewall.studio/submit";
 const fields = [
   { label: "Full Name*", name: "Name", placeholder: "Jane Smith", key: "name", autocomplete: "name", autocapitalize: "words" },
@@ -43,18 +43,6 @@ const fields = [
                 <span class="field-error" id={f.key + "-error"} data-error-for={f.key}></span>
                 {f.extra && <span class="field-suggestion" id={f.extra} aria-live="polite"></span>}
               </label>
-              {f.key === "email" && (
-                <fieldset class="contact-field choice-group" data-group="enquiring_for" aria-describedby="enquiring_for-error">
-                  <legend>Are you enquiring for…*</legend>
-                  {enquiringFor.map(option => (
-                    <label class="check">
-                      <input name="enquiring_for" value={option} type="radio" required />
-                      {option}
-                    </label>
-                  ))}
-                  <p class="field-error" id="enquiring_for-error" data-error-for="enquiring_for"></p>
-                </fieldset>
-              )}
             </Fragment>
           ))}
         </fieldset>
@@ -165,10 +153,9 @@ const fields = [
   const form = document.querySelector<HTMLFormElement>(".enquiry form")!;
   const button = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
   const status = form.querySelector<HTMLElement>("[role=status]")!;
-  // Checkbox and radio questions, keyed by field name; their errors and focus apply to the whole group.
+  // Checkbox questions, keyed by field name; their errors and focus apply to the whole group.
   const groups: Record<string, HTMLInputElement[]> = {
     services: [...form.querySelectorAll<HTMLInputElement>('input[name="services"]')],
-    enquiring_for: [...form.querySelectorAll<HTMLInputElement>('input[name="enquiring_for"]')],
   };
   const suggestion = form.querySelector<HTMLElement>("#email-suggestion")!;
   const counter = form.querySelector<HTMLElement>("#projectInfo-count")!;
@@ -176,7 +163,7 @@ const fields = [
   const referrerField = form.querySelector<HTMLElement>(".referrer-field")!;
   const referrer = form.querySelector<HTMLInputElement>('[data-field="referrer"]')!;
   const draftKey = "sotw-enquiry-draft-v2";
-  const draftFields = ["Name", "Company", "Email", "enquiring_for", "Website URL", "Project info", "Prompting now", "Budget", "Launch timeline", "Heard about", "Referrer"];
+  const draftFields = ["Name", "Company", "Email", "Website URL", "Project info", "Prompting now", "Budget", "Launch timeline", "Heard about", "Referrer"];
   const loadedAt = performance.now();
   let fillTimeOffset = 0;
   const touched = new Set<string>();
@@ -195,7 +182,7 @@ const fields = [
     return {
       formVersion: FORM_VERSION,
       name: text("Name"), company: text("Company"), email: text("Email"),
-      enquiring_for: text("enquiring_for"), website: text("Website URL"),
+      website: text("Website URL"),
       projectInfo: text("Project info"), prompting_now: text("Prompting now"),
       services: fields.getAll("services") as string[], budget: text("Budget"),
       launch_timeline: text("Launch timeline"), heard_about: text("Heard about"),
@@ -332,7 +319,7 @@ const fields = [
     const key = target.dataset.field;
     if (key && touched.has(key)) validateField(key);
     if (key === "email") updateSuggestion();
-    // Validate a checkbox or radio group once focus leaves the whole group.
+    // Validate a checkbox group once focus leaves the whole group.
     const group = target.closest<HTMLElement>("[data-group]");
     const name = group?.dataset.group;
     if (group && name && !group.contains(event.relatedTarget as Node | null) && touched.has(name)) validateField(name);
@@ -453,9 +440,9 @@ const fields = [
     letter-spacing: -0.03em;
   }
   .contact-field {
-    display: block;
-    margin-top: 16px;
-  }
+  display: block;
+  margin-top: 24px;
+}
   .contact-field span {
     font:
       13px/1.2 Mono,
@@ -466,7 +453,7 @@ const fields = [
   .contact-field input {
     margin-top: 10px;
   }
-  input:not([type="checkbox"], [type="radio"]),
+  input:not([type="checkbox"]),
   select,
   textarea {
     display: block;
@@ -707,38 +694,6 @@ const fields = [
     display: block;
     margin-bottom: 0;
     letter-spacing: normal;
-  }
-  /* "Are you enquiring for…" sits among the contact fields, so its question uses their label style. */
-  .choice-group legend {
-    float: left;
-    width: 100%;
-    margin-bottom: 10px;
-    font:
-      13px/1.2 Mono,
-      monospace;
-    text-transform: uppercase;
-    letter-spacing: normal;
-  }
-  .choice-group .check {
-    clear: left;
-  }
-  /* The group shares .contact-field spacing, which would otherwise push each radio down 12px. */
-  .contact-field.choice-group .check input {
-    margin: 0;
-  }
-  .field-error[data-error-for="enquiring_for"]:not(:empty) {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-  }
-  .field-error[data-error-for="enquiring_for"]:not(:empty)::before {
-    content: "";
-    flex: none;
-    width: 18px;
-    height: 18px;
-    background: var(--red);
-    -webkit-mask: var(--error-icon) center / contain no-repeat;
-    mask: var(--error-icon) center / contain no-repeat;
   }
   select:has(option[value=""]:checked) {
     color: #999;

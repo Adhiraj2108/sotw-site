@@ -53,7 +53,6 @@ const notificationFields = [
   ['name', 'Full name'],
   ['company', 'Company or brand'],
   ['email', 'Email'],
-  ['enquiring_for', 'Enquiring for'],
   ['website', 'Website or Instagram'],
   ['projectInfo', 'About the business and goals'],
   ['prompting_now', 'What’s prompting this now'],

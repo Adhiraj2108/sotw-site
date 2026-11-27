@@ -1,6 +1,5 @@
 export const services = ["Brand strategy & messaging", "Brand identity", "Website design", "Website development", "Not sure yet"];
 export const budgets = ["Under $3000", "$3000 to $6000", "$6000 to $10000", "$10000 to $15000", "$15000+"];
-export const enquiringFor = ["My own business", "A client (agency or white-label)"];
 export const launchTimelines = ["Within a month", "1–3 months", "3–6 months", "Flexible"];
 export const heardAbout = ["Referral", "X / Twitter", "Instagram", "Awwwards / CSSDA", "Google", "Other"];
 /** Sent by the current form. Submissions without it come from an older page that may still be open in someone's browser. */
@@ -15,7 +14,7 @@ export const minimums = { name: 2, projectInfo: 20 };
 export const wordLimits = { projectInfo: 300 };
 export const countWords = text => (typeof text === "string" ? text.match(/\S+/g)?.length ?? 0 : 0);
 /** Field order on the page, used to focus the first problem and to order the notification email. */
-export const fieldOrder = ["name", "company", "email", "enquiring_for", "website", "projectInfo", "prompting_now", "services", "budget", "launch_timeline", "heard_about", "referrer", "launchDate", "referral"];
+export const fieldOrder = ["name", "company", "email", "website", "projectInfo", "prompting_now", "services", "budget", "launch_timeline", "heard_about", "referrer", "launchDate", "referral"];
 /** Submissions completed faster than this are treated as automated. */
 export const minFillTimeMs = 3000;
 
@@ -116,7 +115,6 @@ export function validateEnquiry(input) {
     data[key] = options.includes(value) ? value : "";
     if ((value && !data[key]) || (isRequired && !data[key])) errors[key] = message;
   };
-  choice("enquiring_for", enquiringFor, "Please choose who you’re enquiring for.", !legacy);
   choice("launch_timeline", launchTimelines, "Please choose when you’d like to launch.", !legacy);
   choice("heard_about", heardAbout, "Please choose an option from the list.", false);
   if (data.heard_about !== "Referral") { data.referrer = ""; delete errors.referrer; }

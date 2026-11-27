@@ -4,7 +4,7 @@ import worker from '../cloudflare/enquiries-worker.js';
 import { validateEnquiry, suggestEmail } from '../src/lib/enquiry.js';
 afterEach(() => mock.restoreAll());
 const origin = 'https://offthewall.studio';
-const valid = () => ({ formVersion: 2, submissionId: crypto.randomUUID(), name: 'Test Person', company: 'Test Studio', email: 'test@example.com', enquiring_for: 'My own business', website: 'example.com', projectInfo: 'A website project for our studio.', prompting_now: '', services: ['Website design'], budget: 'Under $3000', launch_timeline: '1–3 months', heard_about: '' });
+const valid = () => ({ formVersion: 2, submissionId: crypto.randomUUID(), name: 'Test Person', company: 'Test Studio', email: 'test@example.com', website: 'example.com', projectInfo: 'A website project for our studio.', prompting_now: '', services: ['Website design'], budget: 'Under $3000', launch_timeline: '1–3 months', heard_about: '' });
 // What a page loaded before this form update sends.
 const legacy = () => ({ submissionId: crypto.randomUUID(), name: 'Old Page', company: 'Old Studio', email: 'old@example.com', website: 'example.com', projectInfo: 'A website project for our studio.', services: ['Logo', 'Other', 'Web Design'], referral: 'A friend', budget: '$10,000+', launchDate: 'Next spring' });
 function setup({ mail = true, failMail = false } = {}) {
@@ -125,7 +125,7 @@ test('validation normalizes input and enforces stricter formats', () => {
   assert.ok(validateEnquiry({ ...valid(), name: '12345' }).errors.name);
   assert.ok(validateEnquiry({ ...valid(), name: 'Visit https://spam.example' }).errors.name);
   assert.ok(validateEnquiry({ ...valid(), website: 'http://192.168.0.1' }).errors.website);
-  assert.deepEqual(Object.keys(validateEnquiry({ ...valid(), launch_timeline: '', services: [], name: '', enquiring_for: '' }).errors), ['name', 'enquiring_for', 'services', 'launch_timeline']);
+  assert.deepEqual(Object.keys(validateEnquiry({ ...valid(), launch_timeline: '', services: [], name: '' }).errors), ['name', 'services', 'launch_timeline']);
 });
 
 test('suggests corrections for mistyped common email domains only', () => {
@@ -189,10 +189,9 @@ test('budget accepts the current ranges and pre-change options, nothing else', (
   assert.ok(validateEnquiry({ ...valid(), budget: '$1,000,000' }).errors.budget);
 });
 
-test('new questions: enquiring for and launch timeline are required, others optional', () => {
-  const r = validateEnquiry({ ...valid(), enquiring_for: '', launch_timeline: '' });
-  assert.deepEqual(Object.keys(r.errors), ['enquiring_for', 'launch_timeline']);
-  assert.ok(validateEnquiry({ ...valid(), enquiring_for: 'Someone else' }).errors.enquiring_for);
+test('new questions: launch timeline is required, others optional', () => {
+  const r = validateEnquiry({ ...valid(), launch_timeline: '' });
+  assert.deepEqual(Object.keys(r.errors), ['launch_timeline']);
   assert.ok(validateEnquiry({ ...valid(), launch_timeline: 'Yesterday' }).errors.launch_timeline);
   assert.ok(validateEnquiry({ ...valid(), heard_about: 'Carrier pigeon' }).errors.heard_about);
   const ok = validateEnquiry({ ...valid(), prompting_now: 'A rebrand', heard_about: 'Google', website: '' });
@@ -241,17 +240,22 @@ test('the new form ignores the old free-text launch and referral fields', () => 
 
 test('notification lists every field with a clear label, in form order', async () => {
   const s = setup();
-  await s.submit({ ...valid(), enquiring_for: 'A client (agency or white-label)', website: '@acme', prompting_now: 'New funding', heard_about: 'Referral', referrer: 'Sam Lee' }); await s.drain();
+  await s.submit({ ...valid(), website: '@acme', prompting_now: 'New funding', heard_about: 'Referral', referrer: 'Sam Lee' }); await s.drain();
   const note = s.sent.find(m => m.to[0] === 'hello@offthewall.studio');
-  const labels = ['Full name', 'Company or brand', 'Email', 'Enquiring for', 'Website or Instagram', 'About the business and goals', 'What’s prompting this now', 'Services', 'Estimated budget', 'Launch timeline', 'Heard about us via', 'Referred by'];
+  const labels = ['Full name', 'Company or brand', 'Email', 'Website or Instagram', 'About the business and goals', 'What’s prompting this now', 'Services', 'Estimated budget', 'Launch timeline', 'Heard about us via', 'Referred by'];
   const positions = labels.map(label => note.text.indexOf(`${label}: `));
   assert(positions.every(p => p > 0), JSON.stringify(positions));
   assert.deepEqual([...positions].sort((a, b) => a - b), positions);
-  assert(note.text.includes('Enquiring for: A client (agency or white-label)'));
+  assert(!note.text.includes('Enquiring for'));
   assert(note.text.includes('Referred by: Sam Lee'));
   assert(!note.text.includes('older form'));
   const plain = setup();
   await plain.submit(valid()); await plain.drain();
   const plainNote = plain.sent.find(m => m.to[0] === 'hello@offthewall.studio');
   assert(plainNote.text.includes('Heard about us via: —')); assert(!plainNote.text.includes('Referred by'));
+});
+
+test('an enquiring_for answer from a page that still shows the question is accepted and ignored', () => {
+  const r = validateEnquiry({ ...valid(), enquiring_for: 'My own business' });
+  assert.equal(r.valid, true); assert.equal('enquiring_for' in r.data, false);
 });
