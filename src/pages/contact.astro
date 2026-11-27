@@ -2,13 +2,13 @@
 import Page from "../layouts/Page.astro";
 import Footer from "../components/Footer.astro";
 import StudioInfo from "../components/StudioInfo.astro";
-import { services, budgets, limits, wordLimits } from "../lib/enquiry.js";
+import { services, budgets, enquiringFor, launchTimelines, heardAbout, limits, wordLimits } from "../lib/enquiry.js";
 const endpoint = import.meta.env.PUBLIC_ENQUIRY_ENDPOINT || "https://forms.offthewall.studio/submit";
 const fields = [
   { label: "Full Name*", name: "Name", placeholder: "Jane Smith", key: "name", autocomplete: "name", autocapitalize: "words" },
-  { label: "Company Name*", name: "Company", placeholder: "Acme Corporation", key: "company", autocomplete: "organization", autocapitalize: "words" },
+  { label: "Company or brand name*", name: "Company", placeholder: "Acme Corporation", key: "company", autocomplete: "organization", autocapitalize: "words" },
   { label: "Email*", name: "Email", placeholder: "jane@acme.com", key: "email", type: "email", autocomplete: "email", inputmode: "email", autocapitalize: "off", spellcheck: "false", extra: "email-suggestion" },
-  { label: "Website (if you got one)", name: "Website URL", placeholder: "www.acme.com", key: "website", autocomplete: "url", inputmode: "url", autocapitalize: "off", spellcheck: "false", optional: true },
+  { label: "Website or Instagram (optional)", name: "Website URL", placeholder: "www.acme.com or @acme", key: "website", autocomplete: "url", autocapitalize: "off", spellcheck: "false", optional: true },
 ];
 ---
 
@@ -17,76 +17,90 @@ const fields = [
     <section class="enquiry">
       <div class="intro">
         <h1>Want to work with us?</h1>
-        <p>
-          You can fill out the form or you can shoot us an email at{" "}
-          <a href="mailto:hello@offthewall.studio">hello@offthewall.studio</a>{" "}
-          to set up an introductory call.
-        </p>
+        <p>Tell us a little about your project. One of our founders will get back to you within one business day.</p>
       </div>
       <form action={endpoint} method="post" novalidate>
         <fieldset>
           <legend>Contact details</legend>
           {fields.map(f => (
-            <label class="contact-field">
-              <span>{f.label}</span>
-              <span class="control"><input
-                name={f.name}
-                type={f.type || "text"}
-                placeholder={f.placeholder}
-                data-field={f.key}
-                maxlength={limits[f.key]}
-                required={!f.optional}
-                autocomplete={f.autocomplete}
-                inputmode={f.inputmode}
-                autocapitalize={f.autocapitalize}
-                spellcheck={f.spellcheck}
-                aria-describedby={[f.key + "-error", f.extra].filter(Boolean).join(" ")}
-              /></span>
-              <span class="field-error" id={f.key + "-error"} data-error-for={f.key}></span>
-              {f.extra && <span class="field-suggestion" id={f.extra} aria-live="polite"></span>}
-            </label>
+            <Fragment>
+              <label class="contact-field">
+                <span id={f.key + "-label"}>{f.label}</span>
+                <span class="control"><input
+                  name={f.name}
+                  type={f.type || "text"}
+                  placeholder={f.placeholder}
+                  data-field={f.key}
+                  maxlength={limits[f.key]}
+                  required={!f.optional}
+                  autocomplete={f.autocomplete}
+                  inputmode={f.inputmode}
+                  autocapitalize={f.autocapitalize}
+                  spellcheck={f.spellcheck}
+                  aria-labelledby={f.key + "-label"}
+                  aria-describedby={[f.key + "-error", f.extra].filter(Boolean).join(" ")}
+                /></span>
+                <span class="field-error" id={f.key + "-error"} data-error-for={f.key}></span>
+                {f.extra && <span class="field-suggestion" id={f.extra} aria-live="polite"></span>}
+              </label>
+              {f.key === "email" && (
+                <fieldset class="contact-field choice-group" data-group="enquiring_for" aria-describedby="enquiring_for-error">
+                  <legend>Are you enquiring for…*</legend>
+                  {enquiringFor.map(option => (
+                    <label class="check">
+                      <input name="enquiring_for" value={option} type="radio" required />
+                      {option}
+                    </label>
+                  ))}
+                  <p class="field-error" id="enquiring_for-error" data-error-for="enquiring_for"></p>
+                </fieldset>
+              )}
+            </Fragment>
           ))}
         </fieldset>
         <label class="block">
-          Project information*
+          <span id="projectInfo-label">Tell us about your business and what you’d like to achieve*</span>
           <span class="control"><textarea
             name="Project info"
             data-field="projectInfo"
             maxlength={limits.projectInfo}
+            aria-labelledby="projectInfo-label"
             aria-describedby="projectInfo-error projectInfo-count"
             autocapitalize="sentences"
             required
-            placeholder="What does your company do? How long have you been in business? What are your goals for this collaboration?"
+            placeholder="What you do, who it’s for, and what you’d like this project to change."
           ></textarea></span>
           <span class="field-error" id="projectInfo-error" data-error-for="projectInfo"></span>
           <span class="count" id="projectInfo-count">0 / {wordLimits.projectInfo} words</span>
         </label>
+        <label class="block">
+          <span id="prompting_now-label">What’s prompting this now?</span>
+          <span class="control"><input
+            name="Prompting now"
+            data-field="prompting_now"
+            maxlength={limits.prompting_now}
+            aria-labelledby="prompting_now-label"
+            aria-describedby="prompting_now-error"
+            autocapitalize="sentences"
+            placeholder="e.g. a launch, a rebrand, new funding, the current site isn’t working"
+          /></span>
+          <span class="field-error" id="prompting_now-error" data-error-for="prompting_now"></span>
+        </label>
         <fieldset aria-describedby="services-hint services-error" data-group="services">
           <legend>What services are you looking for?*</legend>
           <p class="hint" id="services-hint">Select all services you want to work on.</p>
-          {services.map((s, i) => (
+          {services.map(s => (
             <label class="check">
               <input name="services" value={s} type="checkbox" />
-              {i === 0 ? "Brand " + s : s}
+              {s}
             </label>
           ))}
           <p class="field-error" id="services-error" data-error-for="services"></p>
         </fieldset>
         <label class="block">
-          How did you hear about us?
-          <span class="control"><input
-            name="Recc"
-            data-field="referral"
-            maxlength={limits.referral}
-            aria-describedby="referral-error"
-            autocomplete="off"
-            placeholder="Was it Twitter? Or a friend recommended us?"
-          /></span>
-          <span class="field-error" id="referral-error" data-error-for="referral"></span>
-        </label>
-        <label class="block">
-          Estimated budget*
-          <span class="control"><select name="Budget" data-field="budget" aria-describedby="budget-error" required>
+          <span id="budget-label">Estimated budget*</span>
+          <span class="hint block-hint" id="budget-hint">A rough range is fine. It helps us suggest the right scope.</span>
+          <span class="control"><select name="Budget" data-field="budget" aria-labelledby="budget-label" aria-describedby="budget-hint budget-error" required>
             <option value="" disabled selected>
               Select
             </option>
@@ -95,19 +109,41 @@ const fields = [
           <span class="field-error" id="budget-error" data-error-for="budget"></span>
         </label>
         <label class="block">
-          When do you wish to launch?*
-          <span class="control"><input
-            name="Launch date"
-            data-field="launchDate"
-            maxlength={limits.launchDate}
-            aria-describedby="launchDate-error"
-            autocomplete="off"
-            enterkeyhint="send"
-            required
-            placeholder="Share the launch date or timeline"
-          /></span>
-          <span class="field-error" id="launchDate-error" data-error-for="launchDate"></span>
+          <span id="launch_timeline-label">When would you like to launch?*</span>
+          <span class="control"><select name="Launch timeline" data-field="launch_timeline" aria-labelledby="launch_timeline-label" aria-describedby="launch_timeline-error" required>
+            <option value="" disabled selected>
+              Select
+            </option>
+            {launchTimelines.map((t) => <option>{t}</option>)}
+          </select></span>
+          <span class="field-error" id="launch_timeline-error" data-error-for="launch_timeline"></span>
         </label>
+        <div class="field-group">
+          <label class="block">
+            <span id="heard_about-label">How did you hear about us?</span>
+            <span class="control"><select name="Heard about" data-field="heard_about" aria-labelledby="heard_about-label" aria-describedby="heard_about-error">
+              <option value="" selected>
+                Select
+              </option>
+              {heardAbout.map((h) => <option>{h}</option>)}
+            </select></span>
+            <span class="field-error" id="heard_about-error" data-error-for="heard_about"></span>
+          </label>
+          <label class="contact-field referrer-field" hidden>
+            <span id="referrer-label">Who referred you?</span>
+            <span class="control"><input
+              name="Referrer"
+              data-field="referrer"
+              maxlength={limits.referrer}
+              aria-labelledby="referrer-label"
+              aria-describedby="referrer-error"
+              autocomplete="off"
+              autocapitalize="words"
+              disabled
+            /></span>
+            <span class="field-error" id="referrer-error" data-error-for="referrer"></span>
+          </label>
+        </div>
         <label class="honeypot" aria-hidden="true">
           Leave this field empty
           <input name="companyWebsite" tabindex="-1" autocomplete="off" />
@@ -116,6 +152,7 @@ const fields = [
           Send Enquiry
         </button>
         <p class="status" role="status" tabindex="-1"></p>
+        <p class="email-alternative">Prefer email? Write to us at <a href="mailto:hello@offthewall.studio">hello@offthewall.studio</a></p>
         <noscript>Please email <a href="mailto:hello@offthewall.studio">hello@offthewall.studio</a> to send your enquiry.</noscript>
       </form>
     </section>
@@ -124,15 +161,22 @@ const fields = [
   <Footer contact />
 </Page>
 <script>
-  import { validateEnquiry, suggestEmail, fieldOrder, wordLimits, countWords, minFillTimeMs } from "../lib/enquiry.js";
+  import { validateEnquiry, suggestEmail, fieldOrder, wordLimits, countWords, minFillTimeMs, FORM_VERSION } from "../lib/enquiry.js";
   const form = document.querySelector<HTMLFormElement>(".enquiry form")!;
   const button = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
   const status = form.querySelector<HTMLElement>("[role=status]")!;
-  const checkboxes = [...form.querySelectorAll<HTMLInputElement>('input[name="services"]')];
+  // Checkbox and radio questions, keyed by field name; their errors and focus apply to the whole group.
+  const groups: Record<string, HTMLInputElement[]> = {
+    services: [...form.querySelectorAll<HTMLInputElement>('input[name="services"]')],
+    enquiring_for: [...form.querySelectorAll<HTMLInputElement>('input[name="enquiring_for"]')],
+  };
   const suggestion = form.querySelector<HTMLElement>("#email-suggestion")!;
   const counter = form.querySelector<HTMLElement>("#projectInfo-count")!;
-  const draftKey = "sotw-enquiry-draft";
-  const draftFields = ["Name", "Company", "Email", "Website URL", "Project info", "Recc", "Budget", "Launch date"];
+  const heardAbout = form.querySelector<HTMLSelectElement>('[data-field="heard_about"]')!;
+  const referrerField = form.querySelector<HTMLElement>(".referrer-field")!;
+  const referrer = form.querySelector<HTMLInputElement>('[data-field="referrer"]')!;
+  const draftKey = "sotw-enquiry-draft-v2";
+  const draftFields = ["Name", "Company", "Email", "enquiring_for", "Website URL", "Project info", "Prompting now", "Budget", "Launch timeline", "Heard about", "Referrer"];
   const loadedAt = performance.now();
   let fillTimeOffset = 0;
   const touched = new Set<string>();
@@ -141,18 +185,22 @@ const fields = [
   let sent = false;
   let draftTimer = 0;
 
-  const control = (key: string) => key === "services"
-    ? checkboxes[0]
+  const control = (key: string) => groups[key]
+    ? groups[key][0]
     : form.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(`[data-field="${key}"]`);
 
   function collect() {
     const fields = new FormData(form);
     const text = (name: string) => (fields.get(name) as string | null) ?? "";
     return {
+      formVersion: FORM_VERSION,
       name: text("Name"), company: text("Company"), email: text("Email"),
-      website: text("Website URL"), projectInfo: text("Project info"),
-      services: fields.getAll("services") as string[], referral: text("Recc"),
-      budget: text("Budget"), launchDate: text("Launch date"),
+      enquiring_for: text("enquiring_for"), website: text("Website URL"),
+      projectInfo: text("Project info"), prompting_now: text("Prompting now"),
+      services: fields.getAll("services") as string[], budget: text("Budget"),
+      launch_timeline: text("Launch timeline"), heard_about: text("Heard about"),
+      // Disabled (hidden) fields are left out of FormData, so this is empty unless Referral is chosen.
+      referrer: text("Referrer"),
       companyWebsite: text("companyWebsite"),
     };
   }
@@ -160,7 +208,7 @@ const fields = [
   function setError(key: string, message = "") {
     const error = form.querySelector<HTMLElement>(`[data-error-for="${key}"]`);
     if (error) error.textContent = message;
-    const targets = key === "services" ? checkboxes : [control(key)].filter(Boolean) as HTMLElement[];
+    const targets = groups[key] || [control(key)].filter(Boolean) as HTMLElement[];
     targets.forEach(el => message ? el.setAttribute("aria-invalid", "true") : el.removeAttribute("aria-invalid"));
   }
 
@@ -173,6 +221,14 @@ const fields = [
   // Validate one field: shown after the visitor leaves it, then live once an error is visible.
   function validateField(key: string) {
     setError(key, validateEnquiry(collect()).errors[key]);
+  }
+
+  // "Who referred you?" only exists while Referral is chosen; disabling it keeps its value out of the submission.
+  function updateReferrer() {
+    const show = heardAbout.value === "Referral";
+    referrerField.hidden = !show;
+    referrer.disabled = !show;
+    if (!show) setError("referrer");
   }
 
   function updateSuggestion() {
@@ -222,10 +278,14 @@ const fields = [
       const draft = JSON.parse(sessionStorage.getItem(draftKey) || "null");
       if (!draft || typeof draft !== "object") return;
       draftFields.forEach(name => {
-        const el = form.elements.namedItem(name) as HTMLInputElement | null;
-        if (el && typeof draft[name] === "string" && draft[name]) el.value = draft[name];
+        const el = form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement | RadioNodeList | null;
+        const value = draft[name];
+        if (!el || typeof value !== "string" || !value) return;
+        // Skip select values that are no longer offered, so the field shows "Select" instead of a blank.
+        if (el instanceof HTMLSelectElement && ![...el.options].some(o => o.value === value)) return;
+        el.value = value;
       });
-      if (Array.isArray(draft.services)) checkboxes.forEach(c => { c.checked = draft.services.includes(c.value); });
+      if (Array.isArray(draft.services)) groups.services.forEach(c => { c.checked = draft.services.includes(c.value); });
       // A restored draft was typed earlier, so it should never trip the server's speed check.
       fillTimeOffset = minFillTimeMs;
     } catch {}
@@ -239,16 +299,19 @@ const fields = [
   }
 
   restoreDraft();
+  updateReferrer();
   updateCounter();
+
+  const keyFor = (target: HTMLInputElement) => groups[target.name] ? target.name : target.dataset.field;
 
   form.addEventListener("input", event => {
     const target = event.target as HTMLInputElement;
     if (target.name === "companyWebsite") return;
     if (sent) { setButton("idle"); status.textContent = ""; }
-    const key = target.name === "services" ? "services" : target.dataset.field;
+    const key = keyFor(target);
     if (key) {
       touched.add(key);
-      if (target.getAttribute("aria-invalid") === "true" || (key === "services" && checkboxes[0].getAttribute("aria-invalid") === "true")) validateField(key);
+      if (target.getAttribute("aria-invalid") === "true") validateField(key);
       if (key === "email") suggestion.replaceChildren();
       if (key === "projectInfo") {
         updateCounter();
@@ -259,8 +322,9 @@ const fields = [
   });
 
   form.addEventListener("change", event => {
-    const key = (event.target as HTMLElement).dataset.field;
-    if (key === "budget") validateField(key);
+    const key = keyFor(event.target as HTMLInputElement);
+    if (key === "heard_about") updateReferrer();
+    if (key === "budget" || key === "launch_timeline" || key === "heard_about") validateField(key);
   });
 
   form.addEventListener("focusout", event => {
@@ -268,9 +332,10 @@ const fields = [
     const key = target.dataset.field;
     if (key && touched.has(key)) validateField(key);
     if (key === "email") updateSuggestion();
-    // Validate the service group once focus leaves the whole group.
-    const group = form.querySelector<HTMLElement>('[data-group="services"]')!;
-    if (target.closest('[data-group="services"]') && !group.contains(event.relatedTarget as Node | null) && touched.has("services")) validateField("services");
+    // Validate a checkbox or radio group once focus leaves the whole group.
+    const group = target.closest<HTMLElement>("[data-group]");
+    const name = group?.dataset.group;
+    if (group && name && !group.contains(event.relatedTarget as Node | null) && touched.has(name)) validateField(name);
   });
 
   form.addEventListener("submit", async event => {
@@ -310,9 +375,10 @@ const fields = [
       touched.clear();
       showErrors({}, false);
       suggestion.replaceChildren();
+      updateReferrer();
       updateCounter();
       submissionId = crypto.randomUUID();
-      status.textContent = "Thank you! Your enquiry has been received. We’ll be in touch soon.";
+      status.textContent = "Thank you! You’ll hear from us within one business day. Check your inbox for what happens next.";
       window.posthog?.capture("enquiry_submitted", {
         service_count: result.data.services.length,
         budget: result.data.budget,
@@ -400,7 +466,7 @@ const fields = [
   .contact-field input {
     margin-top: 10px;
   }
-  input:not([type="checkbox"]),
+  input:not([type="checkbox"], [type="radio"]),
   select,
   textarea {
     display: block;
@@ -636,5 +702,58 @@ const fields = [
   }
   .count.over {
     color: var(--red);
+  }
+  .block-hint {
+    display: block;
+    margin-bottom: 0;
+    letter-spacing: normal;
+  }
+  /* "Are you enquiring for…" sits among the contact fields, so its question uses their label style. */
+  .choice-group legend {
+    float: left;
+    width: 100%;
+    margin-bottom: 10px;
+    font:
+      13px/1.2 Mono,
+      monospace;
+    text-transform: uppercase;
+    letter-spacing: normal;
+  }
+  .choice-group .check {
+    clear: left;
+  }
+  /* The group shares .contact-field spacing, which would otherwise push each radio down 12px. */
+  .contact-field.choice-group .check input {
+    margin: 0;
+  }
+  .field-error[data-error-for="enquiring_for"]:not(:empty) {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .field-error[data-error-for="enquiring_for"]:not(:empty)::before {
+    content: "";
+    flex: none;
+    width: 18px;
+    height: 18px;
+    background: var(--red);
+    -webkit-mask: var(--error-icon) center / contain no-repeat;
+    mask: var(--error-icon) center / contain no-repeat;
+  }
+  select:has(option[value=""]:checked) {
+    color: #999;
+  }
+  .field-group .referrer-field[hidden] {
+    display: none;
+  }
+  .email-alternative {
+    margin-top: -24px;
+    font:
+      14px/1.3 Geist,
+      sans-serif;
+    color: var(--muted);
+  }
+  .email-alternative a {
+    color: var(--ink);
   }
 </style>

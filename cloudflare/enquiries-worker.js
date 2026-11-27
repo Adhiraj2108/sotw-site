@@ -48,8 +48,34 @@ Studio Off The Wall`;
   return { to: [data.email], reply_to: 'hello@offthewall.studio', subject: 'We’ve received your enquiry', text, html };
 }
 
+// Notification fields in form order. Fields marked `legacy` only come from older versions of the form and are left out when empty.
+const notificationFields = [
+  ['name', 'Full name'],
+  ['company', 'Company or brand'],
+  ['email', 'Email'],
+  ['enquiring_for', 'Enquiring for'],
+  ['website', 'Website or Instagram'],
+  ['projectInfo', 'About the business and goals'],
+  ['prompting_now', 'What’s prompting this now'],
+  ['services', 'Services'],
+  ['budget', 'Estimated budget'],
+  ['launch_timeline', 'Launch timeline'],
+  ['heard_about', 'Heard about us via'],
+  ['referrer', 'Referred by'],
+  ['launchDate', 'Launch timing (older form)', 'legacy'],
+  ['referral', 'How they heard about us (older form)', 'legacy'],
+];
+
 function notificationEmail(record) {
-  const rows = [ ['Reference', record.id], ['Received (UTC)', record.createdAt], ...Object.entries(record.data).map(([key, value]) => [key, Array.isArray(value) ? value.join(', ') : value]) ];
+  const { data } = record;
+  const fields = notificationFields
+    .filter(([key, , legacy]) => !legacy || data[key])
+    .filter(([key]) => key !== 'referrer' || data.heard_about === 'Referral')
+    .map(([key, label]) => {
+      const value = Array.isArray(data[key]) ? data[key].join(', ') : data[key];
+      return [label, value || '—'];
+    });
+  const rows = [ ['Reference', record.id], ['Received (UTC)', record.createdAt], ...fields ];
   return {
     to: ['hello@offthewall.studio'],
     reply_to: record.data.email,

@@ -1,11 +1,21 @@
-export const services = ["Positioning & Messaging", "Visual Identity", "Logo", "Web Design", "Web Development", "Other", "Not sure yet"];
-export const budgets = ["Under $3,000", "$3,000 - $6,000", "$6,000 - $10,000", "$10,000+"];
-export const limits = { name: 100, company: 200, email: 254, website: 2048, projectInfo: 10000, referral: 300, launchDate: 200 };
+export const services = ["Brand strategy & messaging", "Brand identity", "Website design", "Website development", "Not sure yet"];
+export const budgets = ["Under $3000", "$3000 to $6000", "$6000 to $10000", "$10000 to $15000", "$15000+"];
+export const enquiringFor = ["My own business", "A client (agency or white-label)"];
+export const launchTimelines = ["Within a month", "1–3 months", "3–6 months", "Flexible"];
+export const heardAbout = ["Referral", "X / Twitter", "Instagram", "Awwwards / CSSDA", "Google", "Other"];
+/** Sent by the current form. Submissions without it come from an older page that may still be open in someone's browser. */
+export const FORM_VERSION = 2;
+// Values from earlier versions of the form, still accepted so pages already open in a browser can submit.
+const legacyServices = ["Positioning & Messaging", "Visual Identity", "Logo", "Web Design", "Web Development", "Other"];
+const legacyBudgets = ["Under $3,000", "$3,000 - $6,000", "$6,000 - $10,000", "$10,000+"];
+const legacyWordLimit = 500;
+// launchDate and referral are the old free-text launch and "how did you hear" fields.
+export const limits = { name: 100, company: 200, email: 254, website: 2048, projectInfo: 10000, prompting_now: 300, referrer: 200, launchDate: 200, referral: 300 };
 export const minimums = { name: 2, projectInfo: 20 };
-export const wordLimits = { projectInfo: 500 };
+export const wordLimits = { projectInfo: 300 };
 export const countWords = text => (typeof text === "string" ? text.match(/\S+/g)?.length ?? 0 : 0);
-/** Field order on the page, used to focus the first problem. */
-export const fieldOrder = ["name", "company", "email", "website", "projectInfo", "services", "referral", "budget", "launchDate"];
+/** Field order on the page, used to focus the first problem and to order the notification email. */
+export const fieldOrder = ["name", "company", "email", "enquiring_for", "website", "projectInfo", "prompting_now", "services", "budget", "launch_timeline", "heard_about", "referrer", "launchDate", "referral"];
 /** Submissions completed faster than this are treated as automated. */
 export const minFillTimeMs = 3000;
 
@@ -46,15 +56,30 @@ export function suggestEmail(email) {
   return match ? `${email.slice(0, at)}@${match}` : "";
 }
 
+function cleanWebsite(value) {
+  if (/^(?:javascript|data|vbscript|file):/i.test(value)) return { error: true };
+  if (value.startsWith("@")) return /^@[a-z\d._]{1,30}$/i.test(value) ? { value } : { error: true };
+  const hasScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(value);
+  try {
+    const url = new URL(hasScheme ? value : `https://${value}`);
+    if (!["https:", "http:"].includes(url.protocol) || !hostPattern.test(url.hostname) || url.username || url.password) throw new Error();
+    return { value: url.href };
+  } catch {
+    // A full link must be valid; anything else (a handle without @, a short note) is kept as typed.
+    return hasScheme ? { error: true } : { value };
+  }
+}
+
 export function validateEnquiry(input) {
   const errors = {};
   const data = {};
+  const legacy = input.formVersion !== FORM_VERSION;
   for (const [key, max] of Object.entries(limits)) {
     if (input[key] !== undefined && input[key] !== null && typeof input[key] !== "string") errors[key] = "Please enter text.";
     data[key] = typeof input[key] === "string" ? clean(input[key], multiline.has(key)) : "";
     if (data[key].length > max) errors[key] = `Please use ${max.toLocaleString("en")} characters or fewer.`;
   }
-  const required = { name: "your name", company: "your company name", email: "your email address", projectInfo: "a few details about your project", launchDate: "your launch date or timeline" };
+  const required = { name: "your name", company: "your company or brand name", email: "your email address", projectInfo: "a few details about your business and goals", ...(legacy ? { launchDate: "your launch date or timeline" } : {}) };
   for (const [key, label] of Object.entries(required)) {
     if (!data[key] && !errors[key]) errors[key] = `Please enter ${label}.`;
   }
@@ -65,13 +90,14 @@ export function validateEnquiry(input) {
         : `Please enter at least ${min} characters.`;
     }
   }
-  for (const [key, max] of Object.entries(wordLimits)) {
+  for (const [key, limit] of Object.entries(wordLimits)) {
+    const max = legacy ? legacyWordLimit : limit;
     const words = countWords(data[key]);
     if (!errors[key] && words > max) errors[key] = `Please keep this to ${max} words or fewer (currently ${words}).`;
   }
   if (data.name && !errors.name && !/\p{L}/u.test(data.name)) errors.name = "Please enter your name using letters.";
   if (data.name && !errors.name && /https?:\/\/|www\./i.test(data.name)) errors.name = "Please enter your name, not a link.";
-  if (data.company && !errors.company && !/[\p{L}\p{N}]/u.test(data.company)) errors.company = "Please enter your company name.";
+  if (data.company && !errors.company && !/[\p{L}\p{N}]/u.test(data.company)) errors.company = "Please enter your company or brand name.";
   if (data.email && !errors.email) {
     if (!emailPattern.test(data.email) || data.email.includes("..")) errors.email = "Please enter a valid email address, such as jane@acme.com.";
     else {
@@ -80,16 +106,26 @@ export function validateEnquiry(input) {
     }
   }
   if (data.website && !errors.website) {
-    try {
-      const url = new URL(/^[a-z][a-z\d+.-]*:/i.test(data.website) ? data.website : `https://${data.website}`);
-      if (!["https:", "http:"].includes(url.protocol) || !hostPattern.test(url.hostname) || url.username || url.password) throw new Error();
-      data.website = url.href;
-    } catch { errors.website = "Please enter a valid website, such as acme.com."; }
+    const website = cleanWebsite(data.website);
+    if (website.error) errors.website = "Please enter a website (such as acme.com) or an Instagram handle (such as @acme).";
+    else data.website = website.value;
   }
-  if (!Array.isArray(input.services) || !input.services.length || input.services.some(s => !services.includes(s)) || input.services.length > services.length) errors.services = "Please select at least one service.";
-  data.services = Array.isArray(input.services) ? [...new Set(input.services.filter(s => services.includes(s)))] : [];
+  // Single-choice questions: the value must be one of the options; required ones must be answered.
+  const choice = (key, options, message, isRequired) => {
+    const value = typeof input[key] === "string" ? input[key] : "";
+    data[key] = options.includes(value) ? value : "";
+    if ((value && !data[key]) || (isRequired && !data[key])) errors[key] = message;
+  };
+  choice("enquiring_for", enquiringFor, "Please choose who you’re enquiring for.", !legacy);
+  choice("launch_timeline", launchTimelines, "Please choose when you’d like to launch.", !legacy);
+  choice("heard_about", heardAbout, "Please choose an option from the list.", false);
+  if (data.heard_about !== "Referral") { data.referrer = ""; delete errors.referrer; }
+  if (!legacy) { data.launchDate = ""; data.referral = ""; delete errors.launchDate; delete errors.referral; }
+  const allowedServices = [...services, ...legacyServices];
+  if (!Array.isArray(input.services) || !input.services.length || input.services.some(s => !allowedServices.includes(s)) || input.services.length > allowedServices.length) errors.services = "Please select at least one service.";
+  data.services = Array.isArray(input.services) ? [...new Set(input.services.filter(s => allowedServices.includes(s)))] : [];
   data.budget = typeof input.budget === "string" ? input.budget : "";
-  if (!budgets.includes(data.budget)) errors.budget = "Please select your estimated budget.";
+  if (!budgets.includes(data.budget) && !legacyBudgets.includes(data.budget)) errors.budget = "Please select your estimated budget.";
   const ordered = Object.fromEntries(fieldOrder.filter(key => errors[key]).map(key => [key, errors[key]]));
   return { data, errors: ordered, valid: Object.keys(ordered).length === 0 };
 }
