@@ -21,8 +21,8 @@ const options = (record, onlyIf) => ({ httpMetadata: metadata(record), customMet
  * Acknowledgement sent to the client 30 seconds after they submit. Edit the wording here.
  * One send goes to the client with a Bcc to the studio inbox, so both copies are the same message
  * (same Message-ID) and replying all from the studio inbox continues the client's thread.
- * It repeats only the client's first name, never other submitted text,
- * so the form can't be abused to send someone else arbitrary content.
+ * It repeats only the client's first name and (in the subject) a shortened company name, never other
+ * submitted text, so the form can't easily be abused to send someone else arbitrary content.
  */
 export const STUDIO_INBOX = 'hello@offthewall.studio';
 export const ACKNOWLEDGEMENT_FROM = `"Studio Off The Wall" <${STUDIO_INBOX}>`;
@@ -43,6 +43,23 @@ export function greetingName(name) {
   if (!/^\p{L}[\p{L}\p{M}'’-]{0,29}$/u.test(first) || (first.match(/\p{L}/gu) || []).length < 2) return 'there';
   // "jane" becomes "Jane"; anything with capitals is kept as typed (e.g. "McKenzie").
   return first === first.toLowerCase() ? first[0].toUpperCase() + first.slice(1) : first;
+}
+
+// "[Company]: your project with Studio Off The Wall", from the "Company or brand name" field.
+// The company's first letter is always capitalised ("acme" → "Acme", "@acme" → "@Acme"). Very long names are shortened,
+// and a company field that's really a link falls back to the name version, so the subject can't be used to send links.
+const SUBJECT_COMPANY_MAX = 60;
+export function acknowledgementSubject(data) {
+  let company = String(data.company || '').trim();
+  if (/https?:\/\/|www\./i.test(company)) company = '';
+  if (company) {
+    if (company.length > SUBJECT_COMPANY_MAX) company = company.slice(0, SUBJECT_COMPANY_MAX - 1).trimEnd() + '…';
+    company = company.replace(/\p{L}/u, letter => letter.toUpperCase());
+    return `${company}: your project with Studio Off The Wall`;
+  }
+  const name = greetingName(data.name);
+  // No usable company or first name: drop both rather than write "there × Studio Off The Wall".
+  return name === 'there' ? 'Your project with Studio Off The Wall' : `${name} × Studio Off The Wall`;
 }
 
 // One source for both versions, so the plain text and HTML always say the same thing.
@@ -81,8 +98,7 @@ export function acknowledgementEmail(record, env, now = Date.now()) {
     to: [data.email],
     bcc: [STUDIO_INBOX],
     reply_to: STUDIO_INBOX,
-    // "Thanks, there." reads oddly, so the fallback subject drops the name.
-    subject: name === 'there' ? 'Thanks for reaching out. Here’s what happens next' : `Thanks, ${name}. Here’s what happens next`,
+    subject: acknowledgementSubject(data),
     headers: { 'Message-ID': acknowledgementMessageId(record.id) },
     ...(scheduledAt ? { scheduled_at: scheduledAt } : {}),
     text,
@@ -112,20 +128,18 @@ export function resolveTimezone(submitted, request) {
 // e.g. "Fri 5:12 pm"
 const clock = (zone, date) => new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'short', hour: 'numeric', minute: '2-digit', hour12: true }).format(date).replace(/,/g, '').replace(/\s?(am|pm)$/i, ' $1');
 
-export function timezoneLine(record, now = new Date()) {
+// The "Time zone" row of the notification, e.g. "Europe/London (currently Fri 11:42 am, Fri 5:12 pm IST)".
+export function timezoneValue(record, now = new Date()) {
   const tz = record.timezone;
   if (!tz) return null; // enquiries from before time zones were captured
-  if (!tz.zone) return 'Time zone: unknown (couldn’t be detected)';
-  return `Time zone: ${tz.zone}${tz.estimated ? ' (estimated)' : ''} (currently ${clock(tz.zone, now)}, ${clock('Asia/Kolkata', now)} IST)`;
+  if (!tz.zone) return 'Unknown (couldn’t be detected)';
+  return `${tz.zone}${tz.estimated ? ' (estimated)' : ''} (currently ${clock(tz.zone, now)}, ${clock('Asia/Kolkata', now)} IST)`;
 }
 
 function acknowledgementLine(record) {
   const ack = record.acknowledgement;
   if (!ack) return null;
-  if (ack.status === 'sent') {
-    const when = ack.scheduledFor ? `scheduled to go to ${record.data.email} at ${istTime(ack.scheduledFor)}` : `sent to ${record.data.email} at ${istTime(ack.sentAt)}`;
-    return { ok: true, text: `Acknowledgement ${when}. Reply to the acknowledgement copy in your inbox, not to this notification.` };
-  }
+  if (ack.status === 'sent') return { ok: true };
   return { ok: false, text: `ACKNOWLEDGEMENT NOT SENT to ${record.data.email}${ack.failedAt ? ` (failed at ${istTime(ack.failedAt)})` : ''}. Please reply to them manually.` };
 }
 
@@ -146,32 +160,41 @@ const notificationFields = [
   ['referral', 'How they heard about us (older form)', 'legacy'],
 ];
 
+// Simple two-column table using the site palette. Inline styles only, since email clients ignore <style> blocks.
+const cell = 'padding:10px 0;border-top:1px solid #e8e8e8;vertical-align:top;';
+function notificationTable(rows) {
+  return `<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;max-width:640px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#141414">`
+    + `<tr><td colspan="2" style="padding:0 0 12px;font-size:18px;font-weight:bold">New project enquiry</td></tr>`
+    + rows.map(([label, value]) => `<tr><td style="${cell}padding-right:16px;width:180px;color:#777">${encode(label)}</td><td style="${cell}">${encode(value).replace(/\n/g, '<br>')}</td></tr>`).join('')
+    + `</table>`;
+}
+
 function notificationEmail(record, env) {
   const { data } = record;
-  const fields = notificationFields
+  const rows = notificationFields
     .filter(([key, , legacy]) => !legacy || data[key])
     .filter(([key]) => key !== 'referrer' || data.heard_about === 'Referral')
     .map(([key, label]) => {
       const value = Array.isArray(data[key]) ? data[key].join(', ') : data[key];
       return [label, value || '—'];
     });
-  // The enquiry itself, plus the acknowledgement status on top and its Message-ID at the bottom for reference.
-  const rows = fields;
+  // Time zone sits with the contact details, straight after Email.
+  const timezone = timezoneValue(record);
+  if (timezone) rows.splice(rows.findIndex(([label]) => label === 'Email') + 1, 0, ['Time zone', timezone]);
+  // Only a failed acknowledgement is called out, above the table, so the studio knows to reply manually.
   const ack = acknowledgementLine(record);
-  const timezone = timezoneLine(record);
+  const warning = ack && !ack.ok ? ack.text : '';
   const reference = record.acknowledgement ? `Acknowledgement Message-ID: ${acknowledgementMessageId(record.id)}` : '';
   return {
     from: `Studio Off The Wall <${env.MAIL_FROM}>`,
     to: [STUDIO_INBOX],
     reply_to: record.data.email,
-    subject: `${ack && !ack.ok ? '[Reply manually] ' : ''}New project enquiry from ${record.data.name}`,
-    text: [ack?.text, timezone, ...rows.map(([key, value]) => `${key}: ${value}`), reference].filter(Boolean).join('\n\n'),
+    subject: `${warning ? '[Reply manually] ' : ''}New project enquiry from ${record.data.name}`,
+    text: [warning, ...rows.map(([key, value]) => `${key}: ${value}`), reference].filter(Boolean).join('\n\n'),
     html: [
-      ack ? `<p>${ack.ok ? encode(ack.text) : `<strong>${encode(ack.text)}</strong>`}</p>` : '',
-      timezone ? `<p>${encode(timezone)}</p>` : '',
-      '<h1>New project enquiry</h1>',
-      ...rows.map(([key, value]) => `<p><strong>${encode(key)}</strong><br>${encode(value).replace(/\n/g, '<br>')}</p>`),
-      reference ? `<p>${encode(reference)}</p>` : '',
+      warning ? `<p style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#e5252a"><strong>${encode(warning)}</strong></p>` : '',
+      notificationTable(rows),
+      reference ? `<p style="font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#777;margin-top:16px">${encode(reference)}</p>` : '',
     ].filter(Boolean).join(''),
   };
 }

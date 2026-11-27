@@ -151,4 +151,5 @@ p {
 }
 main {
   overflow-x: clip;
+  background-color: var(--light);
 }

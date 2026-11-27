@@ -172,7 +172,7 @@ test('acknowledgement: one send to the client, Bcc the studio, correct headers a
   assert.deepEqual(ack.to, [data.email]);
   assert.deepEqual(ack.bcc, ['hello@offthewall.studio']);
   assert.equal(ack.reply_to, 'hello@offthewall.studio');
-  assert.equal(ack.subject, 'Thanks, Priya. Here’s what happens next');
+  assert.equal(ack.subject, 'Test Studio: your project with Studio Off The Wall');
   assert.equal(ack.headers['Message-ID'], `<enquiry-${data.submissionId}@offthewall.studio>`);
   const record = JSON.parse([...s.records.values()][0].text);
   assert.equal(Date.parse(ack.scheduled_at) - Date.parse(record.createdAt), 30 * 1000, 'goes out 30 seconds after the enquiry');
@@ -205,20 +205,36 @@ test('first name falls back to "there" when missing or odd', () => {
   for (const odd of ['', '   ', 'J. Smith', '12345', '@@@', 'x'.repeat(40)]) assert.equal(greetingName(odd), 'there', JSON.stringify(odd));
 });
 
-test('fallback greeting reads naturally in the subject', async () => {
+test('fallback greeting is "there" in the body', async () => {
   const s = setup(); await s.submit({ ...valid(), name: 'J. Smith' }); await s.drain();
-  const ack = ackOf(s);
-  assert.match(ack.text, /^Hi there,/);
-  assert.equal(ack.subject, 'Thanks for reaching out. Here’s what happens next');
+  assert.match(ackOf(s).text, /^Hi there,/);
 });
 
-test('the acknowledgement goes first and the notification reports it with its Message-ID', async () => {
+test('subject uses the company, always with a capital first letter, or falls back to the first name', async () => {
+  const { acknowledgementSubject: subject } = await import('../cloudflare/enquiries-worker.js');
+  const t = (company, name = 'Jane Smith') => subject({ company, name });
+  assert.equal(t('Acme'), 'Acme: your project with Studio Off The Wall');
+  assert.equal(t('acme studio'), 'Acme studio: your project with Studio Off The Wall');
+  assert.equal(t('  éclair & co  '), 'Éclair & co: your project with Studio Off The Wall');
+  assert.equal(t('@acme'), '@Acme: your project with Studio Off The Wall');
+  assert.equal(t('3m labs'), '3M labs: your project with Studio Off The Wall');
+  assert.equal(t('iPhone Cases Ltd'), 'IPhone Cases Ltd: your project with Studio Off The Wall');
+  assert.equal(t(''), 'Jane × Studio Off The Wall');
+  assert.equal(t(undefined, 'jane smith'), 'Jane × Studio Off The Wall');
+  assert.equal(t('', 'J.'), 'Your project with Studio Off The Wall');
+  assert.equal(t('Visit https://spam.example now'), 'Jane × Studio Off The Wall');
+  const long = t('a'.repeat(120));
+  assert(long.startsWith('A' + 'a'.repeat(58) + '…: your project'), long);
+});
+
+test('the acknowledgement goes first; a successful one adds no status line, just its Message-ID at the bottom', async () => {
   const s = setup(); const data = valid();
   await s.submit(data); await s.drain();
   assert(s.sent[0].bcc, 'acknowledgement is sent before the notification');
   const note = noteOf(s);
-  assert.match(note.text, /^Acknowledgement scheduled to go to test@example\.com at \d{1,2} \w{3} \d{4}, \d{1,2}:\d{2} (am|pm) IST\. Reply to the acknowledgement copy in your inbox, not to this notification\./);
-  assert(note.text.includes(`Acknowledgement Message-ID: <enquiry-${data.submissionId}@offthewall.studio>`));
+  assert.match(note.text, /^Full name: /);
+  assert(!/^Acknowledgement (sent|scheduled)/m.test(note.text) && !note.html.includes('Acknowledgement scheduled'));
+  assert(note.text.endsWith(`Acknowledgement Message-ID: <enquiry-${data.submissionId}@offthewall.studio>`));
   assert(!note.subject.startsWith('[Reply manually]'));
 });
 
@@ -235,7 +251,8 @@ test('a failed acknowledgement never fails the submission and is flagged in the 
   const note = noteOf(s);
   assert.equal(note.subject, '[Reply manually] New project enquiry from Test Person');
   assert.match(note.text, /^ACKNOWLEDGEMENT NOT SENT to test@example\.com \(failed at .+ IST\)\. Please reply to them manually\./);
-  assert(note.html.startsWith('<p><strong>ACKNOWLEDGEMENT NOT SENT'));
+  assert(note.html.startsWith('<p style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#e5252a"><strong>ACKNOWLEDGEMENT NOT SENT'));
+  assert(note.html.includes('<table role="presentation"'), 'the enquiry table still follows the warning');
   const record = JSON.parse([...s.records.values()][0].text);
   assert.equal(record.acknowledgement.status, 'failed'); assert.equal(record.notification.status, 'sent');
   assert.equal([...s.records.values()][0].customMetadata.notification, 'sent');
@@ -251,7 +268,7 @@ test('a brief acknowledgement hiccup is retried once, with the same idempotency 
   const data = valid(); await s.submit(data); await s.drain();
   assert.deepEqual(keys, [`enquiry-acknowledgement/${data.submissionId}`, `enquiry-acknowledgement/${data.submissionId}`]);
   assert.equal(JSON.parse([...s.records.values()][0].text).acknowledgement.status, 'sent');
-  assert.match(noteOf(s).text, /^Acknowledgement scheduled to go to/);
+  assert(!noteOf(s).subject.startsWith('[Reply manually]'));
 });
 
 test('budget accepts the current ranges and pre-change options, nothing else', () => {
@@ -322,7 +339,7 @@ test('notification lists every field with a clear label, in form order', async (
   assert(!note.text.includes('Enquiring for'));
   assert(note.text.includes('Referred by: Sam Lee'));
   assert(!note.text.includes('older form'));
-  assert.match(note.text, /^Acknowledgement scheduled to go to [^\n]+\n\nTime zone: [^\n]+\n\nFull name: /); assert(!note.text.includes('Reference')); assert(!note.html.includes('Received'));
+  assert.match(note.text, /^Full name: [^\n]+\n\nCompany or brand: [^\n]+\n\nEmail: [^\n]+\n\nTime zone: [^\n]+\n\nWebsite or Instagram: /); assert(!note.text.includes('Reference')); assert(!note.html.includes('Received'));
   const plain = setup();
   await plain.submit(valid()); await plain.drain();
   const plainNote = plain.sent.find(m => m.to[0] === 'hello@offthewall.studio');
@@ -434,13 +451,14 @@ const submitFrom = (s, body, cf) => {
   return worker.fetch(req, s.env, s.ctx);
 };
 
-test('the browser time zone is used and shown near the top of the notification only', async () => {
+test('the browser time zone is used and shown as a row after Email in the notification only', async () => {
   const s = setup();
   await submitFrom(s, { ...valid(), timezone: 'America/New_York' }, { timezone: 'Europe/London' }); await s.drain();
   assert.deepEqual(JSON.parse([...s.records.values()][0].text).timezone, { zone: 'America/New_York', estimated: false });
   const lines = noteOf(s).text.split('\n\n');
-  assert.match(lines[1], /^Time zone: America\/New_York \(currently \w{3} \d{1,2}:\d{2} (am|pm), \w{3} \d{1,2}:\d{2} (am|pm) IST\)$/);
-  assert(noteOf(s).html.includes('<p>Time zone: America/New_York (currently'));
+  assert.equal(lines[2].split(':')[0], 'Email');
+  assert.match(lines[3], /^Time zone: America\/New_York \(currently \w{3} \d{1,2}:\d{2} (am|pm), \w{3} \d{1,2}:\d{2} (am|pm) IST\)$/);
+  assert.match(noteOf(s).html, /<td style="[^"]*color:#777">Time zone<\/td><td style="[^"]*">America\/New_York \(currently /);
   const ack = ackOf(s);
   assert(!/time zone|New_York|London/i.test(ack.text + ack.html), 'never shown to the visitor');
 });
@@ -458,7 +476,7 @@ test('with no usable time zone at all, the notification says unknown and the sub
   const s = setup();
   const res = await submitFrom(s, { ...valid(), timezone: 'nope' }, { timezone: 'also/not-real' });
   assert.equal(res.status, 201); await s.drain();
-  assert.match(noteOf(s).text, /\n\nTime zone: unknown \(couldn’t be detected\)\n\n/);
+  assert.match(noteOf(s).text, /\n\nTime zone: Unknown \(couldn’t be detected\)\n\n/);
 });
 
 test('only the acknowledgement is delayed; a late send goes straight away instead of scheduling in the past', async () => {
@@ -467,4 +485,13 @@ test('only the acknowledgement is delayed; a late send goes straight away instea
   const record = { id: 'x', createdAt: new Date(Date.now() - 60 * 1000).toISOString(), data: { name: 'Jane Smith', email: 'jane@acme.com' } };
   const { acknowledgementEmail } = await import('../cloudflare/enquiries-worker.js');
   assert.equal(acknowledgementEmail(record).scheduled_at, undefined);
+});
+
+test('the notification HTML is a simple two-column table, every field escaped', async () => {
+  const s = setup(); await s.submit({ ...valid(), projectInfo: 'Line one <b>bold</b>\nLine two of the project details.' }); await s.drain();
+  const html = noteOf(s).html;
+  assert(html.startsWith('<table role="presentation"'));
+  for (const label of ['Full name', 'Company or brand', 'Email', 'Time zone', 'Website or Instagram', 'Services', 'Estimated budget']) assert(html.includes(`>${label}</td>`), label);
+  assert(html.includes('Line one &lt;b&gt;bold&lt;/b&gt;<br>Line two'));
+  assert(!/<style|<img|<script/i.test(html));
 });
