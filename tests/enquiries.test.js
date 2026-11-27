@@ -172,7 +172,7 @@ test('acknowledgement: one send to the client, Bcc the studio, correct headers a
   assert.deepEqual(ack.to, [data.email]);
   assert.deepEqual(ack.bcc, ['hello@offthewall.studio']);
   assert.equal(ack.reply_to, 'hello@offthewall.studio');
-  assert.equal(ack.subject, 'Test Studio: your project with Studio Off The Wall');
+  assert.equal(ack.subject, 'Test Studio: Your project with Studio Off The Wall');
   assert.equal(ack.headers['Message-ID'], `<enquiry-${data.submissionId}@offthewall.studio>`);
   const record = JSON.parse([...s.records.values()][0].text);
   assert.equal(Date.parse(ack.scheduled_at) - Date.parse(record.createdAt), 30 * 1000, 'goes out 30 seconds after the enquiry');
@@ -213,18 +213,18 @@ test('fallback greeting is "there" in the body', async () => {
 test('subject uses the company, always with a capital first letter, or falls back to the first name', async () => {
   const { acknowledgementSubject: subject } = await import('../cloudflare/enquiries-worker.js');
   const t = (company, name = 'Jane Smith') => subject({ company, name });
-  assert.equal(t('Acme'), 'Acme: your project with Studio Off The Wall');
-  assert.equal(t('acme studio'), 'Acme studio: your project with Studio Off The Wall');
-  assert.equal(t('  éclair & co  '), 'Éclair & co: your project with Studio Off The Wall');
-  assert.equal(t('@acme'), '@Acme: your project with Studio Off The Wall');
-  assert.equal(t('3m labs'), '3M labs: your project with Studio Off The Wall');
-  assert.equal(t('iPhone Cases Ltd'), 'IPhone Cases Ltd: your project with Studio Off The Wall');
+  assert.equal(t('Acme'), 'Acme: Your project with Studio Off The Wall');
+  assert.equal(t('acme studio'), 'Acme studio: Your project with Studio Off The Wall');
+  assert.equal(t('  éclair & co  '), 'Éclair & co: Your project with Studio Off The Wall');
+  assert.equal(t('@acme'), '@Acme: Your project with Studio Off The Wall');
+  assert.equal(t('3m labs'), '3M labs: Your project with Studio Off The Wall');
+  assert.equal(t('iPhone Cases Ltd'), 'IPhone Cases Ltd: Your project with Studio Off The Wall');
   assert.equal(t(''), 'Jane × Studio Off The Wall');
   assert.equal(t(undefined, 'jane smith'), 'Jane × Studio Off The Wall');
   assert.equal(t('', 'J.'), 'Your project with Studio Off The Wall');
   assert.equal(t('Visit https://spam.example now'), 'Jane × Studio Off The Wall');
   const long = t('a'.repeat(120));
-  assert(long.startsWith('A' + 'a'.repeat(58) + '…: your project'), long);
+  assert(long.startsWith('A' + 'a'.repeat(58) + '…: Your project'), long);
 });
 
 test('the acknowledgement goes first; a successful one adds no status line, just its Message-ID at the bottom', async () => {

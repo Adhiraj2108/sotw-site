@@ -45,7 +45,7 @@ export function greetingName(name) {
   return first === first.toLowerCase() ? first[0].toUpperCase() + first.slice(1) : first;
 }
 
-// "[Company]: your project with Studio Off The Wall", from the "Company or brand name" field.
+// "[Company]: Your project with Studio Off The Wall", from the "Company or brand name" field.
 // The company's first letter is always capitalised ("acme" → "Acme", "@acme" → "@Acme"). Very long names are shortened,
 // and a company field that's really a link falls back to the name version, so the subject can't be used to send links.
 const SUBJECT_COMPANY_MAX = 60;
@@ -55,7 +55,7 @@ export function acknowledgementSubject(data) {
   if (company) {
     if (company.length > SUBJECT_COMPANY_MAX) company = company.slice(0, SUBJECT_COMPANY_MAX - 1).trimEnd() + '…';
     company = company.replace(/\p{L}/u, letter => letter.toUpperCase());
-    return `${company}: your project with Studio Off The Wall`;
+    return `${company}: Your project with Studio Off The Wall`;
   }
   const name = greetingName(data.name);
   // No usable company or first name: drop both rather than write "there × Studio Off The Wall".
@@ -80,7 +80,7 @@ export function acknowledgementEmail(record, env, now = Date.now()) {
   const text = [
     `Hi ${name},`,
     intro,
-    'From there, here’s how it usually goes:',
+    'Here’s how it usually goes:',
     steps.map((step, i) => `${i + 1}. ${step}`).join('\n'),
     `${showcase} ${link}`,
     signOff.join('\n'),
@@ -88,7 +88,7 @@ export function acknowledgementEmail(record, env, now = Date.now()) {
   const html = [
     `<p>Hi ${encode(name)},</p>`,
     `<p>${encode(intro)}</p>`,
-    `<p>${encode('From there, here’s how it usually goes:')}</p>`,
+    `<p>${encode('Here’s how it usually goes:')}</p>`,
     `<ol>${steps.map(step => `<li>${encode(step)}</li>`).join('')}</ol>`,
     `<p>${encode(showcase)} <a href="${encode(ELEOS_CASE_STUDY_URL)}">${encode(link)}</a></p>`,
     `<p>${signOff.map(encode).join('<br>')}</p>`,
