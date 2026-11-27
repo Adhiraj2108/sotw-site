@@ -26,6 +26,10 @@ Configure `RESEND_API_KEY` as a Cloudflare Worker secret on **sotw-enquiries**, 
 
 Email failures retain the enquiry and retry with exponential backoff (up to one hour); a cron runs every five minutes. Concurrent notification attempts use conditional R2 writes to acquire a lease. Requests include the stable `Idempotency-Key: enquiry/<UUID>` header, which Resend deduplicates for 24 hours. Delivery remains at least once beyond that provider window if saving the sent status fails after an accepted send. Existing pending enquiries are processed once configuration is available.
 
+## Client acknowledgement
+
+Each new enquiry also sends the visitor an acknowledgement through Resend, scheduled with `scheduled_at` for 3 minutes after receipt (`ACKNOWLEDGEMENT_DELAY_MS`; a retry after that time sends immediately), from `MAIL_FROM` with Reply-To `hello@offthewall.studio`. Edit its wording in `acknowledgementEmail()` in `cloudflare/enquiries-worker.js`. It repeats only the visitor's first name, never other submitted text, so the form cannot be used to send arbitrary content to third parties. It is tracked as a separate `acknowledgement` job in the record, with the same lease, idempotency (`enquiry-acknowledgement/<UUID>`) and retry behaviour as the studio notification, which is always attempted first. Records created before this feature have no acknowledgement job and are never acknowledged retroactively. Each enquiry uses two Resend emails, within the free plan's 3,000 per month and 100 per day.
+
 ## Deployment and development
 
 Deploy via multipart Cloudflare Workers API upload with `cloudflare/enquiries-worker-metadata.json` and these modules, retaining their paths:

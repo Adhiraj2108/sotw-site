@@ -28,7 +28,8 @@ function setup({ mail = true, failMail = false } = {}) {
     assert(records.size > 0, 'R2 must save before sending');
     assert.equal(options.headers.Authorization, 'Bearer test-secret');
     const message = JSON.parse(options.body);
-    assert.equal(options.headers['Idempotency-Key'], `enquiry/${JSON.parse([...records.values()][0].text).id}`);
+    const id = JSON.parse([...records.values()][0].text).id;
+    assert([`enquiry/${id}`, `enquiry-acknowledgement/${id}`].includes(options.headers['Idempotency-Key']));
     if (failMail) return Response.json({ message: 'Unavailable' }, { status: 503 });
     sent.push(message);
     return Response.json({ id: 'test-message' });
@@ -52,29 +53,35 @@ test('invalid data never writes to storage or sends email', async () => {
 test('successful receipt persists data and sends an escaped notification with reply-to', async () => {
   const s = setup(); const data = { ...valid(), projectInfo: '<img src=x onerror=alert(1)>' };
   const res = await s.submit(data); assert.equal(res.status, 201); await s.drain();
-  assert.equal(s.records.size, 1); assert.equal(s.sent.length, 1);
+  assert.equal(s.records.size, 1); assert.equal(s.sent.length, 2);
   assert.equal(s.sent[0].from, 'Studio Off The Wall <forms@notify.offthewall.studio>');
   assert.deepEqual(s.sent[0].to, ['hello@offthewall.studio']); assert.equal(s.sent[0].reply_to, data.email);
   assert(!s.sent[0].html.includes('<img')); assert(s.sent[0].html.includes('&lt;img'));
   assert.equal(JSON.parse([...s.records.values()][0].text).notification.status, 'sent');
+  assert.deepEqual(s.sent[1].to, [data.email]); assert.equal(s.sent[1].reply_to, 'hello@offthewall.studio');
+  assert(!s.sent[1].html.includes('img') && !s.sent[1].text.includes('img'), 'acknowledgement must not echo project details');
+  assert.equal(JSON.parse([...s.records.values()][0].text).acknowledgement.status, 'sent');
+  assert.equal([...s.records.values()][0].customMetadata.notification, 'sent');
 });
 test('retries do not create duplicate enquiries or notifications', async () => {
   const s = setup(); const data = valid();
   const responses = await Promise.all([s.submit(data), s.submit(data)]); await s.drain();
   assert.deepEqual(responses.map(r => r.status).sort(), [200, 201]);
-  assert.equal(s.records.size, 1); assert.equal(s.sent.length, 1);
-  await s.submit(data); await s.drain(); assert.equal(s.sent.length, 1);
+  assert.equal(s.records.size, 1); assert.equal(s.sent.length, 2);
+  await s.submit(data); await s.drain(); assert.equal(s.sent.length, 2);
 });
 test('email failure leaves an acknowledged, durable receipt and retry state', async () => {
   const s = setup({ failMail: true }); const data = valid();
   assert.equal((await s.submit(data)).status, 201); await s.drain();
   const record = JSON.parse([...s.records.values()][0].text);
   assert.equal(record.notification.status, 'pending'); assert.equal(record.notification.attempts, 1);
-  record.notification.nextAttemptAt = 0;
+  record.notification.nextAttemptAt = 0; record.acknowledgement.nextAttemptAt = 0;
   s.records.get(`submissions/${data.submissionId}.json`).text = JSON.stringify(record);
   mock.method(globalThis, 'fetch', async (url, options) => { s.sent.push(JSON.parse(options.body)); return Response.json({ id: 'retried' }); });
   await worker.scheduled({}, s.env);
-  assert.equal(s.sent.length, 1); assert.equal(JSON.parse([...s.records.values()][0].text).notification.status, 'sent');
+  assert.equal(s.sent.length, 2);
+  const retried = JSON.parse([...s.records.values()][0].text);
+  assert.equal(retried.notification.status, 'sent'); assert.equal(retried.acknowledgement.status, 'sent');
 });
 test('missing email configuration preserves pending records', async () => {
   const s = setup({ mail: false }); assert.equal((await s.submit(valid())).status, 201); await s.drain();
@@ -138,4 +145,37 @@ test('rejects submissions completed implausibly fast', async () => {
 test('project information is limited to 500 words', () => {
   assert.equal(validateEnquiry({ ...valid(), projectInfo: 'word '.repeat(500) }).valid, true);
   assert.match(validateEnquiry({ ...valid(), projectInfo: 'word '.repeat(501) }).errors.projectInfo, /500 words/);
+});
+
+test('records made before acknowledgements existed are never acknowledged', async () => {
+  const s = setup();
+  const id = crypto.randomUUID(), key = `submissions/${id}.json`;
+  await s.env.ENQUIRIES.put(key, JSON.stringify({ id, createdAt: new Date().toISOString(), data: validateEnquiry(valid()).data, notification: { status: 'sent' } }), { customMetadata: { notification: 'pending' } });
+  await worker.scheduled({}, s.env);
+  assert.equal(s.sent.length, 0);
+});
+
+test('acknowledgement greets by first name, links Eleos and is scheduled 3 minutes after receipt', async () => {
+  const s = setup(); const data = { ...valid(), name: 'Priya Sharma Rao' };
+  await s.submit(data); await s.drain();
+  const ack = s.sent.find(m => m.to[0] === data.email);
+  const record = JSON.parse([...s.records.values()][0].text);
+  assert.match(ack.text, /^Hi Priya,/); assert.match(ack.html, /^<p>Hi Priya,<\/p>/);
+  assert(ack.html.includes('<a href="https://www.eleos.la">www.eleos.la</a>')); assert(ack.text.includes('www.eleos.la'));
+  assert(!ack.text.includes('Sharma'));
+  assert.equal(Date.parse(ack.scheduled_at) - Date.parse(record.createdAt), 3 * 60 * 1000);
+  assert.equal(s.sent.find(m => m.to[0] === 'hello@offthewall.studio').scheduled_at, undefined);
+});
+
+test('a late acknowledgement retry sends immediately instead of scheduling in the past', async () => {
+  const s = setup({ failMail: true }); const data = valid();
+  await s.submit(data); await s.drain();
+  const key = `submissions/${data.submissionId}.json`;
+  const record = JSON.parse(s.records.get(key).text);
+  record.createdAt = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  record.notification.nextAttemptAt = 0; record.acknowledgement.nextAttemptAt = 0;
+  s.records.get(key).text = JSON.stringify(record);
+  mock.method(globalThis, 'fetch', async (url, options) => { s.sent.push(JSON.parse(options.body)); return Response.json({ id: 'retried' }); });
+  await worker.scheduled({}, s.env);
+  assert.equal(s.sent.find(m => m.to[0] === data.email).scheduled_at, undefined);
 });
