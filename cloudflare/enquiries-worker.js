@@ -74,7 +74,8 @@ function notificationEmail(record) {
       const value = Array.isArray(data[key]) ? data[key].join(', ') : data[key];
       return [label, value || '—'];
     });
-  const rows = [ ['Reference', record.id], ['Received (UTC)', record.createdAt], ...fields ];
+  // Only the enquiry itself: the reference and receipt time stay in the stored record, not the email.
+  const rows = fields;
   return {
     to: ['hello@offthewall.studio'],
     reply_to: record.data.email,

@@ -245,11 +245,12 @@ test('notification lists every field with a clear label, in form order', async (
   const note = s.sent.find(m => m.to[0] === 'hello@offthewall.studio');
   const labels = ['Full name', 'Company or brand', 'Email', 'Website or Instagram', 'About the business and goals', 'What’s prompting this now', 'Services', 'Estimated budget', 'Launch timeline', 'Heard about us via', 'Referred by'];
   const positions = labels.map(label => note.text.indexOf(`${label}: `));
-  assert(positions.every(p => p > 0), JSON.stringify(positions));
+  assert(positions.every(p => p >= 0), JSON.stringify(positions));
   assert.deepEqual([...positions].sort((a, b) => a - b), positions);
   assert(!note.text.includes('Enquiring for'));
   assert(note.text.includes('Referred by: Sam Lee'));
   assert(!note.text.includes('older form'));
+  assert(note.text.startsWith('Full name: ')); assert(!note.text.includes('Reference')); assert(!note.html.includes('Received'));
   const plain = setup();
   await plain.submit(valid()); await plain.drain();
   const plainNote = plain.sent.find(m => m.to[0] === 'hello@offthewall.studio');
