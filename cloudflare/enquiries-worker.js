@@ -18,7 +18,7 @@ const MAX_NOTION_ATTEMPTS = 30;
 const options = (record, onlyIf) => ({ httpMetadata: metadata(record), customMetadata: { notification: overall(record) }, ...(onlyIf ? { onlyIf } : {}) });
 
 /*
- * Acknowledgement sent to the client right after they submit. Edit the wording here.
+ * Acknowledgement sent to the client 30 seconds after they submit. Edit the wording here.
  * One send goes to the client with a Bcc to the studio inbox, so both copies are the same message
  * (same Message-ID) and replying all from the studio inbox continues the client's thread.
  * It repeats only the client's first name, never other submitted text,
@@ -30,6 +30,10 @@ export const ACKNOWLEDGEMENT_FROM = `"Studio Off The Wall" <${STUDIO_INBOX}>`;
 // (the link the homepage project wall uses). Swap in the case study URL once that page exists.
 export const ELEOS_CASE_STUDY_URL = 'https://www.eleos.la';
 const ACK_RETRY_DELAY_MS = 1000;
+// Resend holds the acknowledgement until this long after the enquiry arrives.
+export const ACKNOWLEDGEMENT_DELAY_MS = 30 * 1000;
+// A send time closer than this is pointless to schedule, so the email just goes straight away.
+const MIN_SCHEDULE_AHEAD_MS = 5 * 1000;
 
 export const acknowledgementMessageId = id => `<enquiry-${id}@offthewall.studio>`;
 
@@ -42,8 +46,10 @@ export function greetingName(name) {
 }
 
 // One source for both versions, so the plain text and HTML always say the same thing.
-export function acknowledgementEmail(record) {
+export function acknowledgementEmail(record, env, now = Date.now()) {
   const { data } = record;
+  const sendAt = Date.parse(record.createdAt) + ACKNOWLEDGEMENT_DELAY_MS;
+  const scheduledAt = sendAt - now > MIN_SCHEDULE_AHEAD_MS ? new Date(sendAt).toISOString() : null;
   const name = greetingName(data.name);
   const link = ELEOS_CASE_STUDY_URL.replace(/^https?:\/\//, '').replace(/\/$/, '');
   const intro = 'Thank you so much for reaching out, it’s lovely to hear from you! Your enquiry has landed safely with us, and you’ll hear back personally from one of our founders, Adhiraj or Swarnima, within one business day (IST).';
@@ -78,6 +84,7 @@ export function acknowledgementEmail(record) {
     // "Thanks, there." reads oddly, so the fallback subject drops the name.
     subject: name === 'there' ? 'Thanks for reaching out. Here’s what happens next' : `Thanks, ${name}. Here’s what happens next`,
     headers: { 'Message-ID': acknowledgementMessageId(record.id) },
+    ...(scheduledAt ? { scheduled_at: scheduledAt } : {}),
     text,
     html,
   };
@@ -115,7 +122,10 @@ export function timezoneLine(record, now = new Date()) {
 function acknowledgementLine(record) {
   const ack = record.acknowledgement;
   if (!ack) return null;
-  if (ack.status === 'sent') return { ok: true, text: `Acknowledgement sent to ${record.data.email} at ${istTime(ack.sentAt)}. Reply to the acknowledgement copy in your inbox, not to this notification.` };
+  if (ack.status === 'sent') {
+    const when = ack.scheduledFor ? `scheduled to go to ${record.data.email} at ${istTime(ack.scheduledFor)}` : `sent to ${record.data.email} at ${istTime(ack.sentAt)}`;
+    return { ok: true, text: `Acknowledgement ${when}. Reply to the acknowledgement copy in your inbox, not to this notification.` };
+  }
   return { ok: false, text: `ACKNOWLEDGEMENT NOT SENT to ${record.data.email}${ack.failedAt ? ` (failed at ${istTime(ack.failedAt)})` : ''}. Please reply to them manually.` };
 }
 
@@ -169,6 +179,7 @@ function notificationEmail(record, env) {
 const messages = { notification: notificationEmail, acknowledgement: acknowledgementEmail };
 
 async function sendEmail(env, record, job) {
+  const message = messages[job](record, env);
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
@@ -178,7 +189,7 @@ async function sendEmail(env, record, job) {
       'Idempotency-Key': job === 'notification' ? `enquiry/${record.id}` : `enquiry-${job}/${record.id}`,
     },
     signal: AbortSignal.timeout(10000),
-    body: JSON.stringify(messages[job](record, env)),
+    body: JSON.stringify(message),
   });
   if (!response.ok) {
     await response.body?.cancel();
@@ -186,7 +197,7 @@ async function sendEmail(env, record, job) {
   }
   const result = await response.json();
   if (typeof result.id !== 'string' || !result.id) throw Object.assign(new Error('Missing Resend message ID'), { code: 'RESEND_INVALID_RESPONSE' });
-  return { provider: 'resend', messageId: result.id };
+  return { provider: 'resend', messageId: result.id, ...(message.scheduled_at ? { scheduledFor: message.scheduled_at } : {}) };
 }
 
 /*

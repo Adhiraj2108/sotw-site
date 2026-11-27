@@ -174,7 +174,9 @@ test('acknowledgement: one send to the client, Bcc the studio, correct headers a
   assert.equal(ack.reply_to, 'hello@offthewall.studio');
   assert.equal(ack.subject, 'Thanks, Priya. Here’s what happens next');
   assert.equal(ack.headers['Message-ID'], `<enquiry-${data.submissionId}@offthewall.studio>`);
-  assert.equal(ack.scheduled_at, undefined, 'sent right away');
+  const record = JSON.parse([...s.records.values()][0].text);
+  assert.equal(Date.parse(ack.scheduled_at) - Date.parse(record.createdAt), 30 * 1000, 'goes out 30 seconds after the enquiry');
+  assert.equal(record.acknowledgement.scheduledFor, ack.scheduled_at);
   assert.match(ack.text, /^Hi Priya,\n\nThank you so much for reaching out/);
   assert(!ack.text.includes('Sharma'));
   assert(ack.html.includes(`<a href="${ELEOS_CASE_STUDY_URL}">www.eleos.la</a>`));
@@ -215,7 +217,7 @@ test('the acknowledgement goes first and the notification reports it with its Me
   await s.submit(data); await s.drain();
   assert(s.sent[0].bcc, 'acknowledgement is sent before the notification');
   const note = noteOf(s);
-  assert.match(note.text, /^Acknowledgement sent to test@example\.com at \d{1,2} \w{3} \d{4}, \d{1,2}:\d{2} (am|pm) IST\. Reply to the acknowledgement copy in your inbox, not to this notification\./);
+  assert.match(note.text, /^Acknowledgement scheduled to go to test@example\.com at \d{1,2} \w{3} \d{4}, \d{1,2}:\d{2} (am|pm) IST\. Reply to the acknowledgement copy in your inbox, not to this notification\./);
   assert(note.text.includes(`Acknowledgement Message-ID: <enquiry-${data.submissionId}@offthewall.studio>`));
   assert(!note.subject.startsWith('[Reply manually]'));
 });
@@ -249,7 +251,7 @@ test('a brief acknowledgement hiccup is retried once, with the same idempotency 
   const data = valid(); await s.submit(data); await s.drain();
   assert.deepEqual(keys, [`enquiry-acknowledgement/${data.submissionId}`, `enquiry-acknowledgement/${data.submissionId}`]);
   assert.equal(JSON.parse([...s.records.values()][0].text).acknowledgement.status, 'sent');
-  assert.match(noteOf(s).text, /^Acknowledgement sent to/);
+  assert.match(noteOf(s).text, /^Acknowledgement scheduled to go to/);
 });
 
 test('budget accepts the current ranges and pre-change options, nothing else', () => {
@@ -320,7 +322,7 @@ test('notification lists every field with a clear label, in form order', async (
   assert(!note.text.includes('Enquiring for'));
   assert(note.text.includes('Referred by: Sam Lee'));
   assert(!note.text.includes('older form'));
-  assert.match(note.text, /^Acknowledgement sent to [^\n]+\n\nTime zone: [^\n]+\n\nFull name: /); assert(!note.text.includes('Reference')); assert(!note.html.includes('Received'));
+  assert.match(note.text, /^Acknowledgement scheduled to go to [^\n]+\n\nTime zone: [^\n]+\n\nFull name: /); assert(!note.text.includes('Reference')); assert(!note.html.includes('Received'));
   const plain = setup();
   await plain.submit(valid()); await plain.drain();
   const plainNote = plain.sent.find(m => m.to[0] === 'hello@offthewall.studio');
@@ -457,4 +459,12 @@ test('with no usable time zone at all, the notification says unknown and the sub
   const res = await submitFrom(s, { ...valid(), timezone: 'nope' }, { timezone: 'also/not-real' });
   assert.equal(res.status, 201); await s.drain();
   assert.match(noteOf(s).text, /\n\nTime zone: unknown \(couldn’t be detected\)\n\n/);
+});
+
+test('only the acknowledgement is delayed; a late send goes straight away instead of scheduling in the past', async () => {
+  const s = setup(); await s.submit(valid()); await s.drain();
+  assert.equal(noteOf(s).scheduled_at, undefined, 'the internal notification is never delayed');
+  const record = { id: 'x', createdAt: new Date(Date.now() - 60 * 1000).toISOString(), data: { name: 'Jane Smith', email: 'jane@acme.com' } };
+  const { acknowledgementEmail } = await import('../cloudflare/enquiries-worker.js');
+  assert.equal(acknowledgementEmail(record).scheduled_at, undefined);
 });
