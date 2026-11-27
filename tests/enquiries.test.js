@@ -216,7 +216,8 @@ test('website accepts a link or an Instagram handle without forcing a URL', () =
 });
 
 test('services accept the new options, and the old ones only for compatibility', () => {
-  assert.equal(validateEnquiry({ ...valid(), services: ['Brand strategy & messaging', 'Brand identity', 'Website design', 'Website development', 'Not sure yet'] }).valid, true);
+  assert.equal(validateEnquiry({ ...valid(), services: ['Brand strategy & messaging', 'Brand/visual identity', 'Website design', 'Website development', 'Not sure yet'] }).valid, true);
+  assert.equal(validateEnquiry({ ...valid(), services: ['Brand identity'] }).valid, true);
   assert.ok(validateEnquiry({ ...valid(), services: ['Interior design'] }).errors.services);
 });
 

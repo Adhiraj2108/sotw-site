@@ -1,11 +1,11 @@
-export const services = ["Brand strategy & messaging", "Brand identity", "Website design", "Website development", "Not sure yet"];
+export const services = ["Brand strategy & messaging", "Brand/visual identity", "Website design", "Website development", "Not sure yet"];
 export const budgets = ["Under $3000", "$3000 to $6000", "$6000 to $10000", "$10000 to $15000", "$15000+"];
 export const launchTimelines = ["Within a month", "1–3 months", "3–6 months", "Flexible"];
 export const heardAbout = ["Referral", "X / Twitter", "Instagram", "Awwwards / CSSDA", "Google", "Other"];
 /** Sent by the current form. Submissions without it come from an older page that may still be open in someone's browser. */
 export const FORM_VERSION = 2;
 // Values from earlier versions of the form, still accepted so pages already open in a browser can submit.
-const legacyServices = ["Positioning & Messaging", "Visual Identity", "Logo", "Web Design", "Web Development", "Other"];
+const legacyServices = ["Positioning & Messaging", "Visual Identity", "Logo", "Web Design", "Web Development", "Other", "Brand identity"];
 const legacyBudgets = ["Under $3,000", "$3,000 - $6,000", "$6,000 - $10,000", "$10,000+"];
 const legacyWordLimit = 500;
 // launchDate and referral are the old free-text launch and "how did you hear" fields.
